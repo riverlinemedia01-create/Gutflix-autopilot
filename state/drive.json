@@ -4,7 +4,8 @@
     "2026-11-27": "drive-2026-11-27",
     "2026-11-28": "drive-2026-11-28",
     "2026-11-29": "drive-2026-11-29",
-    "2026-11-30": "drive-2026-11-30"
+    "2026-11-30": "drive-2026-11-30",
+    "2026-12-01": "drive-2026-12-01"
   },
   "skipped": {},
   "used": {
@@ -19,6 +20,12 @@
       "folder": "Shorts for ep 1",
       "name": "Teaser ep 1.mp4",
       "post": "drive-2026-11-29"
+    },
+    "1Z7gb2tD7ednOLpZUWR2YYS8bYDTygigN": {
+      "day": "2026-12-01",
+      "folder": "Shorts ep 2",
+      "name": "VID_20261031_173525_807.mp4",
+      "post": "drive-2026-12-01"
     },
     "1ZIE1Li6RHcYMQzVUvLJ5uK8dZlW-nD36": {
       "day": "2026-11-27",
