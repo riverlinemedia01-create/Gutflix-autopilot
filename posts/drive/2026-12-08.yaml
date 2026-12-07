@@ -1,0 +1,21 @@
+# Made automatically from Google Drive. Edit it before 18:30 to change today's wording, or set enabled: false to skip.
+id: drive-2026-12-08
+publish_at: 2026-12-08 18:30
+drive_file:
+  id: 1At3Pxf0fns1Lus5_1xP3648bITYkAjjw
+  name: Before-after photos fasting का proof नहीं हैं.mp4
+  folder: Shorts ep 4
+  series: Myth Court
+targets:
+- account: gutflix-instagram
+  type: reel
+  media:
+  - drive:1At3Pxf0fns1Lus5_1xP3648bITYkAjjw.mp4
+  caption: 'Before-after photos fasting का proof नहीं हैं
+
+
+    #MythCourt #GutHealth #reels'
+- account: gutflix-x
+  text: 'Before-after photos fasting का proof नहीं हैं #MythCourt #GutHealth'
+  media:
+  - drive:1At3Pxf0fns1Lus5_1xP3648bITYkAjjw.mp4
