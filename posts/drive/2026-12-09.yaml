@@ -1,0 +1,21 @@
+# Made automatically from Google Drive. Edit it before 18:30 to change today's wording, or set enabled: false to skip.
+id: drive-2026-12-09
+publish_at: 2026-12-09 18:30
+drive_file:
+  id: 1yB6ttqWAxJzEb7h2lzp7Ao0c8r_J18ZA
+  name: Internet पर popular होना, scientifically proven होना नहीं है.mp4
+  folder: Shorts ep 4
+  series: Myth Court
+targets:
+- account: gutflix-instagram
+  type: reel
+  media:
+  - drive:1yB6ttqWAxJzEb7h2lzp7Ao0c8r_J18ZA.mp4
+  caption: 'Internet पर popular होना, scientifically proven होना नहीं है
+
+
+    #MythCourt #GutHealth #reels'
+- account: gutflix-x
+  text: 'Internet पर popular होना, scientifically proven होना नहीं है #MythCourt #GutHealth'
+  media:
+  - drive:1yB6ttqWAxJzEb7h2lzp7Ao0c8r_J18ZA.mp4
