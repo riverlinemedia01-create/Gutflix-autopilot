@@ -1,0 +1,21 @@
+# Made automatically from Google Drive. Edit it before 18:30 to change today's wording, or set enabled: false to skip.
+id: drive-2026-12-13
+publish_at: 2026-12-13 18:30
+drive_file:
+  id: 1G4lmiVbFk7C70uNkcTmkqd99mkmDc3n9
+  name: VID_20261031_055458_433_bsl.mp4
+  folder: Gut detective shorts ep1
+  series: Gut Detective
+targets:
+- account: gutflix-instagram
+  type: reel
+  media:
+  - drive:1G4lmiVbFk7C70uNkcTmkqd99mkmDc3n9.mp4
+  caption: 'Gut Detective Ep 1 | Part 1
+
+
+    #GutDetective #GutHealth #reels'
+- account: gutflix-x
+  text: 'Gut Detective Ep 1 | Part 1 #GutDetective #GutHealth'
+  media:
+  - drive:1G4lmiVbFk7C70uNkcTmkqd99mkmDc3n9.mp4
