@@ -19,7 +19,8 @@
     "2026-12-12": "drive-2026-12-12",
     "2026-12-13": "drive-2026-12-13",
     "2026-12-14": "drive-2026-12-14",
-    "2026-12-15": "drive-2026-12-15"
+    "2026-12-15": "drive-2026-12-15",
+    "2026-12-16": "drive-2026-12-16"
   },
   "skipped": {},
   "used": {
@@ -52,6 +53,12 @@
       "folder": "Gut detective shorts ep1",
       "name": "VID_20261031_061350_092_bsl.mp4",
       "post": "drive-2026-12-15"
+    },
+    "1EgAXS6NbfPGBHjojyqmDO9E_BnSzIqrN": {
+      "day": "2026-12-16",
+      "folder": "Gut detective shorts ep1",
+      "name": "VID_20261031_061445_769_bsl.mp4",
+      "post": "drive-2026-12-16"
     },
     "1G4lmiVbFk7C70uNkcTmkqd99mkmDc3n9": {
       "day": "2026-12-13",
