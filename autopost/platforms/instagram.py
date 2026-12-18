@@ -1,15 +1,24 @@
-"""Instagram posts through the Instagram API with Instagram Login (graph.instagram.com).
+"""Instagram posts, through either of Meta's two connections:
 
-Meta fetches each image or video from a public link, so media files must be
-reachable at media_base_url (or given as full https links).
+* login: instagram (default) - Instagram API with Instagram Login (graph.instagram.com).
+  Meta fetches every image and video from a public link (media_base_url / R2).
+* login: facebook - Instagram API with Facebook Login (graph.facebook.com), for an Instagram
+  professional account linked to a Facebook Page. Videos are uploaded straight from the
+  runner (resumable upload), so no cloud storage is needed, and a Page token can be permanent.
 """
 
 from __future__ import annotations
 
 import time
 
+import os
+
 from .base import (Context, Publisher, PublishError, Result, http, is_drive, is_url, kind_of, local_path,
                    media_list, public_url)
+
+
+def facebook_login(account) -> bool:
+    return str(account.options.get("login", "instagram")).lower() == "facebook"
 
 TYPES = ("image", "carousel", "reel", "story")
 
@@ -52,7 +61,8 @@ class Instagram(Publisher):
                 errs.append(f"{m}: Instagram's API only accepts JPEG images")
             if k == "unknown":
                 errs.append(f"{m}: not an image or video")
-            if not is_url(m) and not is_drive(m) and not m.startswith("yt:"):
+            if not is_url(m) and not is_drive(m) and not m.startswith("yt:") and \
+                    not (k == "video" and facebook_login(settings.accounts[t.account])):
                 if not local_path(settings, m).exists():
                     errs.append(f"media file not found: {m}")
                 if not settings.media_base_url:
@@ -68,12 +78,23 @@ class Instagram(Publisher):
 
     # -----------------------------------------------------------------------
     def _base(self, ctx):
-        return f"https://graph.instagram.com/{ctx.settings.instagram_api_version}"
+        host = "graph.facebook.com" if facebook_login(ctx.account) else "graph.instagram.com"
+        return f"https://{host}/{ctx.settings.instagram_api_version}"
 
     def _user_id(self, ctx, token) -> str:
         uid = ctx.secrets.get(f"{ctx.account.secret_prefix}_USER_ID", required=False)
         if uid:
             return uid
+        if facebook_login(ctx.account):
+            # A Page token: the Page's linked Instagram professional account
+            j = http("GET", f"{self._base(ctx)}/me",
+                     params={"fields": "instagram_business_account", "access_token": token}).json()
+            iba = j.get("instagram_business_account") or {}
+            if not iba.get("id"):
+                raise PublishError("this token's Facebook Page has no linked Instagram professional "
+                                   "account (use the Page token, and link Instagram to the Page)",
+                                   retriable=False)
+            return str(iba["id"])
         r = http("GET", f"{self._base(ctx)}/me", params={"fields": "user_id,username", "access_token": token})
         j = r.json()
         return str(j.get("user_id") or j["id"])
@@ -98,12 +119,30 @@ class Instagram(Publisher):
                 raise PublishError("Instagram took too long to process the media")
             time.sleep(10)
 
+    def _upload(self, ctx, container_json, token, path):
+        """Resumable upload of a local video to a container (Facebook Login only)."""
+        cid = container_json["id"]
+        uri = container_json.get("uri") or \
+            f"https://rupload.facebook.com/ig-api-upload/{ctx.settings.instagram_api_version}/{cid}"
+        size = os.path.getsize(path)
+        ctx.log(f"    uploading {path.name} to Instagram ({size / 1e6:.1f} MB)")
+        with open(path, "rb") as fh:
+            r = http("POST", uri, data=fh.read(), timeout=600, headers={
+                "Authorization": f"OAuth {token}", "offset": "0", "file_size": str(size)})
+        if not r.json().get("success", True):
+            raise PublishError(f"Instagram upload failed: {r.text[:300]}")
+        return cid
+
     def publish(self, t, ctx):
         f = t.fields
         token = ctx.secrets.get(f"{ctx.account.secret_prefix}_ACCESS_TOKEN")
         uid = self._user_id(ctx, token)
         kind = infer_type(f)
-        urls = [public_url(ctx.settings, m, ctx.secrets) for m in media_list(f)]
+        refs = media_list(f)
+        if facebook_login(ctx.account) and kind in ("reel", "story") and kind_of(refs[0]) == "video" \
+                and not is_url(refs[0]):
+            return self._publish_uploaded(t, ctx, token, uid, kind, refs[0])
+        urls = [public_url(ctx.settings, m, ctx.secrets) for m in refs]
         caption = str(f.get("caption", ""))
         extra = {}
         if f.get("is_ai_generated"):
@@ -143,6 +182,26 @@ class Instagram(Publisher):
                 p["alt_text"] = str(f["alt_text"])
             container = self._container(ctx, uid, token, p)
 
+        return self._finish(ctx, uid, token, container)
+
+    def _publish_uploaded(self, t, ctx, token, uid, kind, ref):
+        f = t.fields
+        path = local_path(ctx.settings, ref)
+        if not path.exists():
+            raise PublishError(f"video file not found: {ref}")
+        p = {"media_type": "STORIES" if kind == "story" else "REELS", "upload_type": "resumable"}
+        if kind == "reel":
+            p["caption"] = str(f.get("caption", ""))
+            p["share_to_feed"] = "true" if f.get("share_to_feed", True) else "false"
+            if f.get("thumb_offset_ms") is not None:
+                p["thumb_offset"] = str(int(f["thumb_offset_ms"]))
+            if f.get("is_ai_generated"):
+                p["is_ai_generated"] = "true"
+        r = http("POST", f"{self._base(ctx)}/{uid}/media", data={**p, "access_token": token})
+        container = self._upload(ctx, r.json(), token, path)
+        return self._finish(ctx, uid, token, container)
+
+    def _finish(self, ctx, uid, token, container):
         ctx.log("    waiting for Instagram to process the media")
         self._wait(ctx, container, token)
         r = http("POST", f"{self._base(ctx)}/{uid}/media_publish",

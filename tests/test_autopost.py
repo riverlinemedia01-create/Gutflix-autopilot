@@ -723,3 +723,47 @@ def test_youtube_new_only(proj, monkeypatch):
     assert (proj / "media" / "youtube" / "new1.mp4").exists()
     assert not (proj / "media" / "youtube" / "late.mp4").exists()
     assert {p.id for p in load_posts(s)} == {"yt-new1", "yt-late"}
+
+
+def test_instagram_facebook_login_uploads_directly(proj, monkeypatch):
+    cfg = CONFIG.replace("ig: {platform: instagram, secret_prefix: IG}",
+                         "ig: {platform: instagram, secret_prefix: IG, login: facebook}")
+    cfg = cfg.replace("media_base_url: https://cdn.example.com/media/", 'media_base_url: ""')
+    (proj / "config" / "accounts.yaml").write_text(cfg)
+    (proj / "media" / "youtube").mkdir(parents=True)
+    (proj / "media" / "youtube" / "abc.mp4").write_bytes(b"\0" * 2048)
+    s, t = target(proj, """
+id: p
+publish_at: 2026-12-18 20:00
+targets: [{account: ig, type: reel, media: ["yt:abc.mp4"], caption: "Hi #GutHealth"}]
+""")
+    assert validate_all(s)[0] == []        # no media_base_url needed with Facebook login
+    sec = Secrets({"IG_ACCESS_TOKEN": "PAGE"})
+    calls = []
+
+    def h(m, u, kw):
+        calls.append((m, u))
+        if u.endswith("/me"):
+            assert "graph.facebook.com" in u
+            return Resp(200, {"instagram_business_account": {"id": "1784"}, "id": "page1"})
+        if m == "POST" and u.endswith("/1784/media"):
+            d = kw["data"]
+            assert d["upload_type"] == "resumable" and d["media_type"] == "REELS"
+            assert d["caption"] == "Hi #GutHealth" and "video_url" not in d
+            return Resp(200, {"id": "C1", "uri": "https://rupload.facebook.com/ig-api-upload/v27.0/C1"})
+        if u.startswith("https://rupload.facebook.com/"):
+            assert kw["headers"]["Authorization"] == "OAuth PAGE"
+            assert kw["headers"]["file_size"] == "2048" and kw["headers"]["offset"] == "0"
+            assert len(kw["data"]) == 2048
+            return Resp(200, {"success": True})
+        if m == "GET" and kw["params"].get("fields") == "status_code,status":
+            return Resp(200, {"status_code": "FINISHED"})
+        if u.endswith("/media_publish"):
+            return Resp(200, {"id": "M9"})
+        if kw.get("params", {}).get("fields") == "permalink":
+            return Resp(200, {"permalink": "https://www.instagram.com/reel/xyz/"})
+        raise AssertionError((m, u))
+    fake_http(monkeypatch, h)
+    res = PUBLISHERS["instagram"].publish(t, Context(s, sec, s.accounts["ig"], lambda *a: None))
+    assert res.url == "https://www.instagram.com/reel/xyz/"
+    assert any(u.startswith("https://rupload.facebook.com/") for _, u in calls)

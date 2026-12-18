@@ -111,7 +111,9 @@ def run(settings: Settings, secrets: Secrets, state: State, *, now: datetime | N
         from .platforms.base import local_path, media_list
         gone = [m for m in media_list(t.fields) if m.startswith(("yt:", "drive:"))
                 and not local_path(settings, m).exists()]
-        if gone and t.platform != "instagram":
+        from .platforms.instagram import facebook_login
+        needs_file = t.platform != "instagram" or facebook_login(settings.accounts[t.account])
+        if gone and needs_file:
             attempts = state.get(t.key).get("attempts", 0) + 1
             status = "failed" if attempts >= settings.max_attempts else "retrying"
             msg = "the video wasn't downloaded this run (see the 'Schedule today's' step log)"
