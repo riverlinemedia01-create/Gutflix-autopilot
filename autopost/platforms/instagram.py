@@ -2,6 +2,9 @@
 
 * login: instagram (default) - Instagram API with Instagram Login (graph.instagram.com).
   Meta fetches every image and video from a public link (media_base_url / R2).
+* login: upload-post - through Upload-Post (upload-post.com), which has its own Meta-approved
+  app: connect Instagram on their site, no Meta developer account needed. Needs the
+  UPLOAD_POST_API_KEY secret and upload_post_user (the profile name made on their site).
 * login: facebook - Instagram API with Facebook Login (graph.facebook.com), for an Instagram
   professional account linked to a Facebook Page. Videos are uploaded straight from the
   runner (resumable upload), so no cloud storage is needed, and a Page token can be permanent.
@@ -17,8 +20,20 @@ from .base import (Context, Publisher, PublishError, Result, http, is_drive, is_
                    media_list, public_url)
 
 
+def login_of(account) -> str:
+    return str(account.options.get("login", "instagram")).lower()
+
+
 def facebook_login(account) -> bool:
-    return str(account.options.get("login", "instagram")).lower() == "facebook"
+    return login_of(account) == "facebook"
+
+
+def direct_upload(account) -> bool:
+    """True when videos are sent as files (no public link needed)."""
+    return login_of(account) in ("facebook", "upload-post")
+
+
+UPLOAD_POST = "https://api.upload-post.com/api"
 
 TYPES = ("image", "carousel", "reel", "story")
 
@@ -32,10 +47,29 @@ def infer_type(fields: dict) -> str:
     return "reel" if media and kind_of(media[0]) == "video" else "image"
 
 
+def _upload_post_result(j: dict):
+    """(ok, url, error) once Upload-Post has a final answer for Instagram, else None."""
+    results = j.get("results") or {}
+    ig = results.get("instagram") if isinstance(results, dict) else None
+    if isinstance(ig, dict) and ("success" in ig or "error" in ig):
+        return (bool(ig.get("success")), ig.get("url") or ig.get("post_url") or "",
+                ig.get("error") or ig.get("message") or "failed")
+    status = str(j.get("status", "")).lower()
+    if status in ("failed", "error"):
+        return (False, "", j.get("error") or j.get("message") or status)
+    if status in ("completed", "complete", "success", "finished", "done") and not ig:
+        return (True, "", "")
+    if j.get("success") is False:
+        return (False, "", j.get("error") or j.get("message") or str(j)[:300])
+    return None
+
+
 class Instagram(Publisher):
     platform = "instagram"
 
     def secrets_needed(self, account):
+        if login_of(account) == "upload-post":
+            return [(f"{account.secret_prefix}_UPLOAD_POST_API_KEY", "UPLOAD_POST_API_KEY")]
         return [(f"{account.secret_prefix}_ACCESS_TOKEN",)]
 
     def validate(self, t, settings):
@@ -62,7 +96,7 @@ class Instagram(Publisher):
             if k == "unknown":
                 errs.append(f"{m}: not an image or video")
             if not is_url(m) and not is_drive(m) and not m.startswith("yt:") and \
-                    not (k == "video" and facebook_login(settings.accounts[t.account])):
+                    not (k == "video" and direct_upload(settings.accounts[t.account])):
                 if not local_path(settings, m).exists():
                     errs.append(f"media file not found: {m}")
                 if not settings.media_base_url:
@@ -133,7 +167,54 @@ class Instagram(Publisher):
             raise PublishError(f"Instagram upload failed: {r.text[:300]}")
         return cid
 
+    def _publish_upload_post(self, t, ctx):
+        import time as _t
+        f = t.fields
+        key = ctx.secrets.get(f"{ctx.account.secret_prefix}_UPLOAD_POST_API_KEY", "UPLOAD_POST_API_KEY")
+        user = ctx.account.options.get("upload_post_user")
+        if not user:
+            raise PublishError("set upload_post_user for this account in config/accounts.yaml "
+                               "(the profile name you created on upload-post.com)", retriable=False)
+        kind = infer_type(f)
+        refs = media_list(f)
+        if kind not in ("reel", "story") or kind_of(refs[0]) != "video":
+            raise PublishError("the Upload-Post connection here posts videos (Reels/Stories) only",
+                               retriable=False)
+        path = local_path(ctx.settings, refs[0])
+        if not path.exists():
+            raise PublishError(f"video file not found: {refs[0]}")
+        auth = {"Authorization": f"Apikey {key}"}
+        data = {"user": str(user), "platform[]": "instagram", "async_upload": "true",
+                "media_type": "STORIES" if kind == "story" else "REELS",
+                "title": str(f.get("caption", ""))[:2200]}
+        if kind == "reel":
+            data["share_to_feed"] = "true" if f.get("share_to_feed", True) else "false"
+        ctx.log(f"    sending {path.name} to Instagram via Upload-Post")
+        with open(path, "rb") as fh:
+            r = http("POST", f"{UPLOAD_POST}/upload", headers=auth, data=data, timeout=600,
+                     files={"video": (path.name, fh, "video/mp4")}, retries=1)
+        j = r.json()
+        deadline = _t.time() + 900
+        while True:
+            res = _upload_post_result(j)
+            if res is not None:
+                ok, url, err = res
+                if not ok:
+                    raise PublishError(f"Upload-Post: {err}", retriable=False)
+                return Result(str(j.get("request_id") or "upload-post"), url or "posted via Upload-Post")
+            rid = j.get("request_id")
+            if not rid:
+                raise PublishError(f"Upload-Post gave an unexpected answer: {str(j)[:300]}")
+            if _t.time() > deadline:
+                raise PublishError("Upload-Post is still processing after 15 minutes; check its dashboard",
+                                   retriable=False)  # it may still post: don't send it twice
+            _t.sleep(15)
+            j = {**http("GET", f"{UPLOAD_POST}/uploadposts/status", headers=auth,
+                        params={"request_id": rid}).json(), "request_id": rid}
+
     def publish(self, t, ctx):
+        if login_of(ctx.account) == "upload-post":
+            return self._publish_upload_post(t, ctx)
         f = t.fields
         token = ctx.secrets.get(f"{ctx.account.secret_prefix}_ACCESS_TOKEN")
         uid = self._user_id(ctx, token)

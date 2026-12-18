@@ -29,8 +29,9 @@ accounts:
   gutflix-instagram:
     platform: instagram
     secret_prefix: GUTFLIX_IG
-    login: facebook                     # via the Gutflix Facebook Page: videos upload directly,
-                                        # no cloud storage, and the Page token doesn't expire
+    login: upload-post                  # via upload-post.com: no Meta developer account needed
+    upload_post_user: gutflix           # the profile name you create on upload-post.com
+    # Other ways: login: facebook (own Meta app + Facebook Page), login: instagram (needs R2)
 
   # Adding a profile later is three lines plus its secrets, for example:
   # brand2-instagram:

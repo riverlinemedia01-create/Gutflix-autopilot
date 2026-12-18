@@ -22,8 +22,8 @@ def main() -> int:
     secrets = Secrets()
     bad = 0
     for acct in settings.accounts.values():
-        if acct.platform != "instagram" or acct.options.get("login") == "facebook":
-            continue  # Facebook Page tokens don't expire
+        if acct.platform != "instagram" or acct.options.get("login") in ("facebook", "upload-post"):
+            continue  # Facebook Page tokens and Upload-Post keys don't expire
         name = f"{acct.secret_prefix}_ACCESS_TOKEN"
         token = secrets.get(name, required=False)
         if not token:

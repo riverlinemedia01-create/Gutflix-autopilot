@@ -767,3 +767,45 @@ targets: [{account: ig, type: reel, media: ["yt:abc.mp4"], caption: "Hi #GutHeal
     res = PUBLISHERS["instagram"].publish(t, Context(s, sec, s.accounts["ig"], lambda *a: None))
     assert res.url == "https://www.instagram.com/reel/xyz/"
     assert any(u.startswith("https://rupload.facebook.com/") for _, u in calls)
+
+
+def test_instagram_via_upload_post(proj, monkeypatch):
+    cfg = CONFIG.replace("ig: {platform: instagram, secret_prefix: IG}",
+                         "ig: {platform: instagram, secret_prefix: IG, login: upload-post, upload_post_user: gutflix}")
+    cfg = cfg.replace("media_base_url: https://cdn.example.com/media/", 'media_base_url: ""')
+    (proj / "config" / "accounts.yaml").write_text(cfg)
+    (proj / "media" / "youtube").mkdir(parents=True)
+    (proj / "media" / "youtube" / "abc.mp4").write_bytes(b"\0" * 512)
+    s, t = target(proj, """
+id: p
+publish_at: 2026-12-18 20:00
+targets: [{account: ig, type: reel, media: ["yt:abc.mp4"], caption: "Hi #GutHealth"}]
+""")
+    assert validate_all(s)[0] == []
+    assert validate_all(s, Secrets({}))[0] == ["account ig: missing secret IG_UPLOAD_POST_API_KEY or UPLOAD_POST_API_KEY"]
+    sec = Secrets({"UPLOAD_POST_API_KEY": "KEY"})
+    polls = []
+
+    def h(m, u, kw):
+        assert kw["headers"]["Authorization"] == "Apikey KEY"
+        if m == "POST" and u == "https://api.upload-post.com/api/upload":
+            d = kw["data"]
+            assert d["user"] == "gutflix" and d["platform[]"] == "instagram" and d["media_type"] == "REELS"
+            assert d["title"] == "Hi #GutHealth" and "video" in kw["files"]
+            return Resp(200, {"success": True, "request_id": "R1", "message": "processing"})
+        if m == "GET" and u.endswith("/uploadposts/status"):
+            polls.append(1)
+            if len(polls) < 2:
+                return Resp(200, {"status": "in_progress"})
+            return Resp(200, {"status": "completed",
+                              "results": {"instagram": {"success": True, "url": "https://www.instagram.com/reel/abc/"}}})
+        raise AssertionError((m, u))
+    fake_http(monkeypatch, h)
+    res = PUBLISHERS["instagram"].publish(t, Context(s, sec, s.accounts["ig"], lambda *a: None))
+    assert res.url == "https://www.instagram.com/reel/abc/" and len(polls) == 2
+
+    def h2(m, u, kw):
+        return Resp(200, {"success": True, "results": {"instagram": {"success": False, "error": "Account not connected"}}})
+    fake_http(monkeypatch, h2)
+    with pytest.raises(PublishError, match="Account not connected"):
+        PUBLISHERS["instagram"].publish(t, Context(s, sec, s.accounts["ig"], lambda *a: None))
