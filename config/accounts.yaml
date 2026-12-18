@@ -40,7 +40,7 @@ accounts:
 drive_daily:
   enabled: false                      # off: all 21 Drive Shorts went out on X by Dec 16. The
                                       # YouTube repost below replaces it (both on could repeat videos).
-  time: "18:30"                       # each day, in the timezone above
+  time: "20:00"                       # each day, in the timezone above
   accounts: [gutflix-instagram, gutflix-x]   # Reels + X videos for now; add gutflix-youtube for Shorts
   sources:
     # 1) Myth Court: only the Shorts subfolders ("Shorts for ep 1", "Shorts ep 2", ...).
@@ -79,7 +79,7 @@ drive_daily:
 youtube_repost:
   enabled: true
   channel: "@gutflixx"
-  time: "18:30"
+  time: "20:00"
   accounts: [gutflix-instagram, gutflix-x]
   order: newest_first                 # newest_first | oldest_first
   published_after:                    # e.g. 2026-11-01 to never repost older Shorts

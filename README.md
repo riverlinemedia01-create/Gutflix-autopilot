@@ -174,7 +174,7 @@ else still posts. If you don't want Drive posting, set `enabled: false`.
 
 ## 5b. Repost Shorts from the gutflixx YouTube channel
 
-Set up under `youtube_repost:` in `config/accounts.yaml`. Every day at 18:30 IST, the tool takes
+Set up under `youtube_repost:` in `config/accounts.yaml`. Every day at 20:00 (8 PM) IST, the tool takes
 the **newest Short on the channel that it hasn't reposted yet**, downloads it, and posts it to X
 (and to Instagram once that's connected). It uses the Short's own YouTube title, plus the
 description on Instagram. A Short uploaded today goes out today. On days with no new upload, it
