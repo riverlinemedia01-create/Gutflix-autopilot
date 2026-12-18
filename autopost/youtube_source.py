@@ -41,6 +41,8 @@ DEFAULTS = {
     "only_when_drive_empty": False,
     "mode": "new_only",           # new_only: only Shorts published after setup | backlog: one a day
     "buffer_minutes": 60,         # never repost sooner than this after the Short went up
+    "use_youtube_api": True,      # spot new Shorts with YouTube's official API (GOOGLE_API_KEY)
+    "video_from_drive": True,     # take the video file from Drive when a file matches the title
     "x_text": "{title}",
     "instagram_caption": "{title}\n\n{description}",
 }
@@ -163,6 +165,79 @@ def download(video_id: str, dest: Path, secrets: Secrets, log=print) -> None:
     if not dest.exists():
         raise PublishError(f"download of {video_id} produced no file")
     log(f"  downloaded {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
+
+
+YT_API = "https://www.googleapis.com/youtube/v3"
+
+
+def _iso_seconds(d: str) -> int:
+    """PT1M5S -> 65"""
+    m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", d or "")
+    if not m:
+        return 0
+    dd, h, mi, se = (int(x or 0) for x in m.groups())
+    return ((dd * 24 + h) * 60 + mi) * 60 + se
+
+
+def api_list_shorts(channel: str, key: str) -> list[dict]:
+    """Shorts on the channel, newest first, through YouTube's official Data API.
+    [{'id','title','description','timestamp','duration'}]"""
+    from .platforms.base import http
+    handle = channel.strip()
+    if handle.startswith("http"):
+        handle = re.sub(r"/(shorts|videos|featured)$", "", handle.rstrip("/")).rsplit("/", 1)[1]
+    params = {"part": "id", "key": key}
+    if handle.startswith("UC"):
+        params["id"] = handle
+    else:
+        params["forHandle"] = handle if handle.startswith("@") else "@" + handle
+    try:
+        items = http("GET", f"{YT_API}/channels", params=params).json().get("items") or []
+    except PublishError as e:
+        raise PublishError(f"YouTube API: {e} (is 'YouTube Data API v3' enabled for GOOGLE_API_KEY?)")
+    if not items:
+        raise PublishError(f"YouTube API: channel {channel} not found")
+    cid = items[0]["id"]
+    # "UUSH" + channel id is the channel's Shorts-only playlist.
+    j = http("GET", f"{YT_API}/playlistItems", params={
+        "part": "snippet,contentDetails", "playlistId": "UUSH" + cid[2:], "maxResults": 50, "key": key}).json()
+    out = []
+    for it in j.get("items") or []:
+        sn, cd = it.get("snippet") or {}, it.get("contentDetails") or {}
+        vid = cd.get("videoId") or (sn.get("resourceId") or {}).get("videoId")
+        if not vid or sn.get("title") in ("Private video", "Deleted video"):
+            continue
+        ts = cd.get("videoPublishedAt") or sn.get("publishedAt")
+        out.append({"id": vid, "title": sn.get("title") or "", "description": sn.get("description") or "",
+                    "timestamp": int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()) if ts else None})
+    if out:  # durations, one call for all
+        v = http("GET", f"{YT_API}/videos", params={
+            "part": "contentDetails", "id": ",".join(o["id"] for o in out), "key": key}).json()
+        dur = {x["id"]: _iso_seconds((x.get("contentDetails") or {}).get("duration")) for x in v.get("items") or []}
+        for o in out:
+            o["duration"] = dur.get(o["id"]) or None
+    out.sort(key=lambda o: o.get("timestamp") or 0, reverse=True)
+    return out
+
+
+def drive_match(settings: Settings, secrets: Secrets, title: str, log=print):
+    """The Drive video whose file name matches a YouTube title, as a drive: ref, or None."""
+    from .drive import DEFAULTS as DD, clean_name, collect, _ext
+    srcs = (settings.drive_daily or {}).get("sources")
+    key = secrets.get("GOOGLE_API_KEY", required=False)
+    want = _norm(title)
+    if not (srcs and key and len(want) >= 8):
+        return None
+    try:
+        vids = collect({**DD, **settings.drive_daily}, key, lambda *a: None)
+    except PublishError as e:
+        log(f"  couldn't read Drive to find the video: {e}")
+        return None
+    for v in vids:
+        have = _norm(clean_name(v["name"]))
+        if len(have) >= 8 and (have == want or have.startswith(want) or want.startswith(have)):
+            return f"drive:{v['id']}{_ext(v['name'], v.get('mimeType', ''))}", v["name"].strip()
+    return None
 
 
 def _fit_x(text: str) -> str:
@@ -340,14 +415,19 @@ def _download_due(settings, secrets, state, now, log) -> int:
             for t in post.targets:
                 if t.publish_at > now or state.status(t.key) in DONE:
                     continue
-                for ref in [r for r in (t.fields.get("media") or []) if str(r).startswith("yt:")]:
+                for ref in [str(r) for r in (t.fields.get("media") or []) if str(r).startswith(("yt:", "drive:"))]:
                     dest = local_path(settings, ref)
-                    if not dest.exists():
-                        try:
+                    if dest.exists():
+                        continue
+                    try:
+                        if ref.startswith("drive:"):
+                            from .drive import download as drive_download
+                            drive_download(ref[6:].rsplit(".", 1)[0], secrets.get("GOOGLE_API_KEY"), dest, log)
+                        else:
                             download(ref[3:].rsplit(".", 1)[0], dest, secrets, log)
-                        except PublishError as e:
-                            log(f"ERROR: {e}")
-                            rc = 1
+                    except PublishError as e:
+                        log(f"ERROR: {e}")
+                        rc = 1
     return rc
 
 
@@ -357,11 +437,19 @@ def _sync_new_only(settings, secrets, cfg, ystate, now, log) -> int:
     from datetime import timedelta
     seen: dict = ystate.setdefault("seen", {})
     used: dict = ystate.setdefault("used", {})
-    try:
-        shorts = list_shorts(cfg["channel"], secrets)
-    except PublishError as e:
-        log(f"ERROR: {e}")
-        return 1
+    shorts, via_api = None, False
+    key = secrets.get("GOOGLE_API_KEY", required=False)
+    if key and cfg.get("use_youtube_api", True):
+        try:
+            shorts, via_api = api_list_shorts(cfg["channel"], key), True
+        except PublishError as e:
+            log(f"  {e}; falling back to yt-dlp to list the channel")
+    if shorts is None:
+        try:
+            shorts = list_shorts(cfg["channel"], secrets)
+        except PublishError as e:
+            log(f"ERROR: {e}")
+            return 1
     stamp = now.isoformat(timespec="minutes")
     if not seen:
         # First run: everything already on the channel is old. Nothing gets reposted.
@@ -379,11 +467,14 @@ def _sync_new_only(settings, secrets, cfg, ystate, now, log) -> int:
     buffer = timedelta(minutes=int(cfg["buffer_minutes"]))
     for s_ in reversed(new):  # oldest new one first
         seen[s_["id"]] = {"first_seen": stamp, "title": s_["title"]}
-        try:
-            d = details(s_["id"], secrets)
-        except PublishError as e:
-            log(f"  couldn't read details of '{s_['title']}', posting with its title only ({e})")
-            d = {"id": s_["id"], "title": s_["title"], "description": ""}
+        if via_api:
+            d = dict(s_)       # the official API already gave title, description, time, length
+        else:
+            try:
+                d = details(s_["id"], secrets)
+            except PublishError as e:
+                log(f"  couldn't read details of '{s_['title']}', posting with its title only ({e})")
+                d = {"id": s_["id"], "title": s_["title"], "description": ""}
         if d.get("width") and d.get("height") and d["width"] > d["height"]:
             log(f"  skipping '{s_['title']}': horizontal, not a Short")
             continue
@@ -401,6 +492,15 @@ def _sync_new_only(settings, secrets, cfg, ystate, now, log) -> int:
         day = when.date().isoformat()
         post = build_post(settings, cfg, d, day)
         post["id"] = f"yt-{s_['id']}"
+        match = drive_match(settings, secrets, d.get("title") or "", log) if cfg.get("video_from_drive", True) else None
+        if match:
+            ref, fname = match
+            for t in post["targets"]:
+                t["media"] = [ref]
+            post["youtube"]["video_from_drive"] = fname
+            log(f"  using the Drive file '{fname}' for the video")
+        else:
+            log("  no matching Drive file; the video will be downloaded from YouTube")
         post["publish_at"] = when.strftime("%Y-%m-%d %H:%M")
         out = settings.root / "posts" / "youtube" / f"{day}-{s_['id']}.yaml"
         out.parent.mkdir(parents=True, exist_ok=True)

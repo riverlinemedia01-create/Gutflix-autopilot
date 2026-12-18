@@ -97,6 +97,10 @@ youtube_repost:
   accounts: [gutflix-instagram, gutflix-x]
   mode: new_only                      # only Shorts published on YouTube from now on (never the old 24)
   buffer_minutes: 60                  # repost at least 1 hour after the Short goes up on YouTube
+  use_youtube_api: true               # spot new Shorts with YouTube's official API (needs "YouTube Data
+                                      # API v3" turned on for GOOGLE_API_KEY); falls back to yt-dlp
+  video_from_drive: true              # take the video from the Drive folders above when a file there has
+                                      # the same name as the YouTube title; otherwise download from YouTube
   order: newest_first                 # (backlog mode only) newest_first | oldest_first
   only_when_drive_empty: false        # YouTube goes first (see drive_daily.after_youtube)
   published_after:                    # e.g. 2026-11-01 to never repost older Shorts

@@ -809,3 +809,67 @@ targets: [{account: ig, type: reel, media: ["yt:abc.mp4"], caption: "Hi #GutHeal
     fake_http(monkeypatch, h2)
     with pytest.raises(PublishError, match="Account not connected"):
         PUBLISHERS["instagram"].publish(t, Context(s, sec, s.accounts["ig"], lambda *a: None))
+
+
+def test_new_short_via_official_api_with_video_from_drive(proj, monkeypatch):
+    """Official API spots the new Short; the video comes from the Drive file with the same title."""
+    from autopost import youtube_source as ys, drive
+    cfg = YT_CFG.replace("mode: backlog", "mode: new_only").replace('time: "18:30"', 'time: "20:00"')
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + cfg + """
+drive_daily:
+  enabled: false
+  sources:
+    - {series: Gut Detective, folder_id: EP3, scan: files}
+""")
+    ist = load_settings(proj).timezone
+    at = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=ist)
+    channel = [{"id": "old1", "title": "Old one", "at": at(10, 19)}]
+
+    def h(m, u, kw):
+        prm = kw.get("params") or {}
+        if u.endswith("/youtube/v3/channels"):
+            assert prm["forHandle"] == "@gutflixx" and prm["key"] == "GK"
+            return Resp(200, {"items": [{"id": "UCabc123"}]})
+        if u.endswith("/youtube/v3/playlistItems"):
+            assert prm["playlistId"] == "UUSHabc123"
+            return Resp(200, {"items": [{"snippet": {"title": c["title"], "description": "Desc"},
+                                         "contentDetails": {"videoId": c["id"],
+                                                            "videoPublishedAt": c["at"].astimezone(timezone.utc).isoformat().replace("+00:00", "Z")}}
+                                        for c in channel]})
+        if u.endswith("/youtube/v3/videos"):
+            return Resp(200, {"items": [{"id": c["id"], "contentDetails": {"duration": "PT45S"}} for c in channel]})
+        if u == drive.API and "'EP3' in parents" in prm.get("q", ""):
+            return Resp(200, {"files": [{"id": "d1", "name": "Why fiber and water can fail to relieve constipation.mp4",
+                                         "mimeType": "video/mp4", "size": "11000000"}]})
+        if u.endswith("/files/EP3"):
+            return Resp(200, {"name": "Ep 3 shorts"})
+        raise AssertionError((m, u, prm))
+    fake_http(monkeypatch, h)
+
+    class Stream:
+        status_code = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def iter_content(self, n): yield b"drive-video"
+    got = []
+    monkeypatch.setattr(drive.requests, "get", lambda url, **kw: got.append(url) or Stream())
+    import sys
+    monkeypatch.setitem(sys.modules, "yt_dlp", None)   # the unofficial downloader is never needed
+
+    sec = Secrets({"SECRETS_JSON": SECRETS._env["SECRETS_JSON"], "GOOGLE_API_KEY": "GK"})
+    s, st, q = load_settings(proj), State(proj / "state" / "posted.json"), (lambda *a: None)
+    assert ys.sync(s, sec, st, at(22, 14), q) == 0            # baseline: old1 is old
+    channel.insert(0, {"id": "new1", "title": "Why fiber and water can fail to relieve constipation #shorts",
+                       "at": at(22, 19)})
+    ys.sync(s, sec, st, at(22, 19, 20), q)
+    (post,) = load_posts(s)
+    assert post.id == "yt-new1" and post.publish_at == at(22, 20)
+    assert all(t.fields["media"] == ["drive:d1.mp4"] for t in post.targets)
+    assert post.targets[0].fields["text"] == "Why fiber and water can fail to relieve constipation #shorts"
+    ys.sync(s, sec, st, at(22, 20, 5), q)                     # due: fetched from Drive
+    assert (proj / "media" / "drive" / "d1.mp4").read_bytes() == b"drive-video"
+
+
+def test_iso_duration():
+    from autopost.youtube_source import _iso_seconds
+    assert _iso_seconds("PT45S") == 45 and _iso_seconds("PT1M5S") == 65 and _iso_seconds("PT2H") == 7200
