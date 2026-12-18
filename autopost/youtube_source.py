@@ -38,6 +38,7 @@ DEFAULTS = {
     "order": "newest_first",      # newest_first | oldest_first
     "published_after": None,      # e.g. 2026-11-01: never repost Shorts published before this
     "max_seconds": 180,
+    "only_when_drive_empty": True,
     "x_text": "{title}",
     "instagram_caption": "{title}\n\n{description}",
 }
@@ -200,6 +201,25 @@ def build_post(settings: Settings, cfg: dict, d: dict, day: str) -> dict:
     return post
 
 
+def _norm(t: str) -> str:
+    t = re.sub(r"#\w+", "", (t or "").lower())
+    return re.sub(r"[^\w]+", "", t)
+
+
+def _posted_from_drive(root: Path) -> list[str]:
+    p = root / "state" / "drive.json"
+    if not p.exists():
+        return []
+    from .drive import clean_name
+    used = json.loads(p.read_text()).get("used", {})
+    return [n for n in (_norm(clean_name(u.get("name", ""))) for u in used.values()) if len(n) >= 12]
+
+
+def _drive_has_today(root: Path, today: str) -> bool:
+    p = root / "state" / "drive.json"
+    return p.exists() and bool(json.loads(p.read_text()).get("days", {}).get(today))
+
+
 def _connected(settings, secrets, cfg):
     return [a for a in settings.resolve_targets(cfg.get("accounts") or list(settings.accounts))
             if all(secrets.has(*alts) for alts in
@@ -231,7 +251,10 @@ def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=
     rc = 0
 
     today = now.astimezone(settings.timezone).date().isoformat()
-    if today not in days:
+    if today not in days and cfg.get("only_when_drive_empty") and _drive_has_today(root, today):
+        log("YouTube: today's slot is taken by a Drive Short, so no YouTube repost today.")
+    elif today not in days:
+        drive_titles = _posted_from_drive(root)
         try:
             shorts = list_shorts(cfg["channel"], secrets)
         except PublishError as e:
@@ -248,6 +271,11 @@ def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=
         for s in shorts:
             if s["id"] in used or s["id"] in skipped:
                 continue
+            nt = _norm(s["title"])
+            if nt and any(nt.startswith(d_) or d_.startswith(nt) for d_ in drive_titles):
+                skipped[s["id"]] = {"title": s["title"], "reason": "already posted from Drive"}
+                log(f"  skipping '{s['title']}': already posted from Drive")
+                continue
             try:
                 d = details(s["id"], secrets)
             except PublishError as e:
@@ -261,6 +289,9 @@ def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=
                 if cfg["order"] == "newest_first":
                     break  # everything after this is older still
                 skipped[s["id"]] = {"title": d.get("title"), "reason": f"published before {cfg['published_after']}"}
+                continue
+            if d.get("width") and d.get("height") and d["width"] > d["height"]:
+                skipped[s["id"]] = {"title": d.get("title"), "reason": "horizontal video, not a Short"}
                 continue
             if d.get("duration") and d["duration"] > cfg["max_seconds"]:
                 skipped[s["id"]] = {"title": d.get("title"), "reason": f"{d['duration']}s is longer than a Short"}

@@ -42,14 +42,37 @@ DEFAULTS = {
     "youtube_description": "{text}\n\n{hashtags} #Shorts",
     "youtube_tags": [],
     "youtube_privacy": "public",
-    "instagram_caption": "{text}\n\n{hashtags} #reels",
-    "x_text": "{title} {hashtags}",
+    "instagram_caption": "{text}\n\n{hashtags} {topic_tags} #reels",
+    "x_text": "{title} {hashtags} {topic_tags}",
 }
 
 # File names straight off a phone or editor carry no meaning as a title.
 GENERIC_NAME = re.compile(
     r"^(vid|img|inshot|pxl|mov|dsc|video|clip|shorts?|screen[ _-]?recording|cap ?cut)[ _-]*[\d_ -]*(bsl)?$",
     re.I)
+
+
+# Topic hashtags picked from a video's title. Add your own words in drive_daily.topic_tags.
+TOPIC_TAGS = {
+    "constipat": "#Constipation", "bowel": "#BowelHealth", "stool": "#DigestiveHealth",
+    "fiber": "#Fiber", "fibre": "#Fiber", "water": "#Hydration", "hydrat": "#Hydration",
+    "bloat": "#Bloating", "gas": "#Bloating", "acid": "#Acidity", "reflux": "#AcidReflux",
+    "ibs": "#IBS", "probiotic": "#Probiotics", "prebiotic": "#Prebiotics", "microbiome": "#Microbiome",
+    "fasting": "#IntermittentFasting", "16-8": "#IntermittentFasting", "calorie": "#Calories",
+    "fat burn": "#FatLoss", "weight": "#WeightLoss", "hunger": "#Hunger", "भूख": "#Hunger",
+    "sugar": "#BloodSugar", "insulin": "#Insulin", "diet": "#Diet", "protein": "#Protein",
+    "ghee": "#Ghee", "curd": "#Curd", "dahi": "#Curd", "digest": "#Digestion",
+    "myth": "#MythBusting", "scien": "#ScienceBased", "proof": "#EvidenceBased",
+}
+
+
+def topic_tags(title: str, extra: dict | None = None, limit: int = 3) -> str:
+    low = title.lower()
+    tags = []
+    for word, tag in {**TOPIC_TAGS, **(extra or {})}.items():
+        if word.lower() in low and tag not in tags:
+            tags.append(tag)
+    return " ".join(tags[:limit])
 
 
 class _Safe(dict):
@@ -73,6 +96,7 @@ def clean_name(filename: str) -> str:
     stem = stem.strip()
     if stem.endswith("_"):          # Drive/phones turn a trailing "?" into "_"
         stem = stem[:-1].rstrip() + "?"
+    stem = re.sub(r"_ ", ": ", stem)    # and a ":" into "_"
     return re.sub(r"\s+", " ", stem.replace("_", " ")).strip()
 
 
@@ -180,6 +204,18 @@ def download(file_id: str, key: str, dest: Path, log=print) -> None:
     raise PublishError(f"couldn't download Drive file {file_id}: {last}")
 
 
+def _dedupe_tags(text: str) -> str:
+    seen = set()
+
+    def one(m):
+        k = m.group(0).lower()
+        if k in seen:
+            return ""
+        seen.add(k)
+        return m.group(0)
+    return re.sub(r"[ \t]+", " ", re.sub(r"#\w+", one, text))
+
+
 def _fit_x(text: str) -> str:
     while weighted_length(text) > 280:
         text = text[:-2].rstrip() + "…"
@@ -196,6 +232,9 @@ def problem(v: dict, cfg: dict) -> str | None:
     size = int(v.get("size") or 0)
     if size > cfg["max_size_mb"] * 1e6:
         return f"{size / 1e6:.0f} MB is over max_size_mb ({cfg['max_size_mb']}), looks like a full episode"
+    meta = v.get("videoMediaMetadata") or {}
+    if meta.get("width") and meta.get("height") and int(meta["width"]) > int(meta["height"]):
+        return "horizontal video, not a Short"
     d = _duration(v)
     if d and d > cfg["max_seconds"]:
         return f"{d:.0f}s is longer than max_seconds ({cfg['max_seconds']})"
@@ -211,7 +250,8 @@ def build_post(settings: Settings, cfg: dict, video: dict, sidecar: str | None, 
     lines = [l.strip() for l in (sidecar or "").splitlines() if l.strip()]
     title = lines[0] if lines else fallback
     text = (sidecar or "").strip() or title
-    vals = _Safe(base_vals, title=title, text=text)
+    vals = _Safe(base_vals, title=title, text=text,
+                 topic_tags=topic_tags(title + " " + text, cfg.get("topic_tags")))
     ref = f"drive:{video['id']}{_ext(video['name'], video.get('mimeType', ''))}"
     dur = _duration(video)
     meta = video.get("videoMediaMetadata") or {}
@@ -231,12 +271,12 @@ def build_post(settings: Settings, cfg: dict, video: dict, sidecar: str | None, 
                 t["tags"] = list(cfg["youtube_tags"])
         elif platform == "instagram":
             t = {"account": acct, "type": "reel", "media": [ref],
-                 "caption": cfg["instagram_caption"].format_map(vals).strip()[:2200]}
+                 "caption": _dedupe_tags(cfg["instagram_caption"].format_map(vals)).strip()[:2200]}
         else:
             if dur and dur > X_MAX_SECONDS:
                 notes.append(f"{acct} left out: {dur:.0f}s is over X's {X_MAX_SECONDS}s limit without Premium")
                 continue
-            t = {"account": acct, "text": _fit_x(re.sub(r"[ \t]+", " ", cfg["x_text"].format_map(vals)).strip()),
+            t = {"account": acct, "text": _fit_x(_dedupe_tags(cfg["x_text"].format_map(vals)).strip()),
                  "media": [ref]}
         targets.append(t)
     if meta.get("width") and meta.get("height") and int(meta["width"]) > int(meta["height"]):

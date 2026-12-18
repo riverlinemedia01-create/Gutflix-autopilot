@@ -38,8 +38,7 @@ accounts:
 # Daily Shorts from Google Drive: one new Short a day, taken from these sources in order.
 # Needs the GOOGLE_API_KEY secret, and each folder shared as "Anyone with the link".
 drive_daily:
-  enabled: false                      # off: all 21 Drive Shorts went out on X by Dec 16. The
-                                      # YouTube repost below replaces it (both on could repeat videos).
+  enabled: true                       # one post a day: Drive first, YouTube on days Drive has nothing
   time: "20:00"                       # each day, in the timezone above
   accounts: [gutflix-instagram, gutflix-x]   # Reels + X videos for now; add gutflix-youtube for Shorts
   sources:
@@ -58,7 +57,15 @@ drive_daily:
       folder_id: 149rvuve5_Tu8xvuAXvJbKrZIYFFLlBou     # "Gutflix"
       scan: subfolders
       subfolder_filter: gut detective
-      also_folders: [1BV6qDqBLvRRED52g6t4horqmSxwzVD0q]  # "Gut detective shorts ep1"
+      also_folders: [1BV6qDqBLvRRED52g6t4horqmSxwzVD0q]  # "Gut detective shorts ep1" (already posted)
+    # 3) Gut Detective, newer layout: Gutflix > Gut detective > "Ep 3 shorts", "Ep 4 shorts", ...
+    #    "Gut detective" is private, so until it's shared only "Ep 3 shorts" is read.
+    - series: Gut Detective
+      hashtags: "#GutDetective #GutHealth"
+      folder_id: 1YD82wpKM3kq6dBMNhkpjAA0KnenCIvx0     # "Gut detective"
+      scan: subfolders
+      subfolder_filter: shorts
+      also_folders: [16TNaxCX8l7YrPSf0jpi6F_tp13Lm4p2c]  # "Ep 3 shorts"
 
   max_seconds: 180                    # skip anything longer than a Short
   max_size_mb: 200                    # skip anything this big (full episodes)
@@ -71,8 +78,10 @@ drive_daily:
   youtube_description: "{text}\n\n{hashtags} #Shorts"
   youtube_tags: [gutflix, gut health, shorts]
   youtube_privacy: public
-  instagram_caption: "{text}\n\n{hashtags} #reels"
-  x_text: "{title} {hashtags}"
+  instagram_caption: "{text}\n\n{hashtags} {topic_tags} #reels"
+  x_text: "{title} {hashtags} {topic_tags}"
+  # {topic_tags} = up to 3 hashtags picked from words in the title (constipation -> #Constipation).
+  # Add your own:  topic_tags: {"kombucha": "#Kombucha"}
 
 # Repost the gutflixx YouTube channel's Shorts: one a day, with each Short's own YouTube
 # title and description. Uses the unofficial yt-dlp downloader (see README section 5b).
@@ -82,6 +91,7 @@ youtube_repost:
   time: "20:00"
   accounts: [gutflix-instagram, gutflix-x]
   order: newest_first                 # newest_first | oldest_first
+  only_when_drive_empty: true         # one post a day: skip YouTube on days Drive posts
   published_after:                    # e.g. 2026-11-01 to never repost older Shorts
   max_seconds: 180
   # {title} {description} {url} {date} are available

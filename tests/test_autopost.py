@@ -618,3 +618,30 @@ def test_youtube_falls_back_to_another_player_client(proj, monkeypatch):
     assert ys.sync(s, SECRETS, st, datetime(2026, 12, 18, 3, tzinfo=timezone.utc), lambda *a: None) == 0
     assert tried == [None, "tv_simply", "web_safari"]
     assert ys._working["client"] == "web_safari"
+
+
+def test_one_slot_a_day_and_no_repeats(proj, monkeypatch):
+    from autopost import youtube_source as ys
+    from autopost.drive import clean_name
+    assert clean_name("Soft stool that won't pass_ a hidden constipation cause.mp4") == \
+        "Soft stool that won't pass: a hidden constipation cause"
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + YT_CFG)
+    fake_ytdlp(monkeypatch)
+    s, st = load_settings(proj), State(proj / "state" / "posted.json")
+    q = lambda *a: None
+    # Drive already posted the "ghee" video and has today's slot
+    (proj / "state").mkdir(exist_ok=True)
+    (proj / "state" / "drive.json").write_text(json.dumps({
+        "used": {"f1": {"name": "Is ghee bad for your gut_.mp4"}}, "days": {"2026-12-18": "drive-2026-12-18"}}))
+    assert ys.sync(s, SECRETS, st, datetime(2026, 12, 18, 3, tzinfo=timezone.utc), q) == 0
+    assert not (proj / "posts" / "youtube").exists()            # Drive has today: no YouTube post
+    # next day Drive has nothing: YouTube posts, skipping the ghee Short (already out from Drive)
+    ys.sync(s, SECRETS, st, datetime(2026, 12, 19, 3, tzinfo=timezone.utc), q)
+    (post,) = [p for p in load_posts(s) if p.id == "yt-2026-12-19"]
+    assert post.targets[0].fields["media"] == ["yt:long.mp4"]
+
+
+def test_horizontal_videos_are_never_posted():
+    from autopost.drive import DEFAULTS, problem
+    v = {"size": str(10 * MB), "videoMediaMetadata": {"width": 1920, "height": 1080, "durationMillis": "30000"}}
+    assert problem(v, DEFAULTS) == "horizontal video, not a Short"
