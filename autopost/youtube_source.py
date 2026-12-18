@@ -60,6 +60,41 @@ def _ydl_opts(secrets: Secrets, extra: dict | None = None) -> dict:
     return opts
 
 
+# YouTube app identities to try, in order, when one is asked to "confirm you're not a bot".
+# None = yt-dlp's own default choice. Override with youtube_repost.player_clients in the config.
+PLAYER_CLIENTS = [None, "tv_simply", "web_safari", "mweb", "android_vr", "tv", "web_embedded", "ios"]
+_working: dict = {"client": "unset"}   # remembers what worked within one run
+
+
+def _client_opts(client):
+    return {} if client is None else {"extractor_args": {"youtube": {"player_client": [client]}}}
+
+
+def _with_fallback(secrets: Secrets, extra: dict, action, clients=None, log=print):
+    """Run action(ydl) with each player client until one isn't blocked."""
+    yt_dlp = _yt_dlp()
+    order = list(clients or PLAYER_CLIENTS)
+    if _working["client"] != "unset":
+        order.remove(_working["client"]) if _working["client"] in order else None
+        order.insert(0, _working["client"])
+    last = None
+    for client in order:
+        try:
+            with yt_dlp.YoutubeDL(_ydl_opts(secrets, {**extra, **_client_opts(client)})) as ydl:
+                out = action(ydl)
+            if _working["client"] != client:
+                log(f"  YouTube access worked using player client: {client or 'default'}")
+            _working["client"] = client
+            return out
+        except Exception as e:  # yt-dlp raises its own error types
+            last = e
+            msg = str(e)
+            if not any(k in msg for k in ("not a bot", "Sign in", "403", "429", "unavailable",
+                                          "Requested format", "n challenge", "Signature")):
+                break  # a different problem: trying other clients won't help
+    raise PublishError(str(last)[:400])
+
+
 def _yt_dlp():
     try:
         import yt_dlp
@@ -94,31 +129,30 @@ def list_shorts(channel: str, secrets: Secrets) -> list[dict]:
 
 
 def details(video_id: str, secrets: Secrets) -> dict:
-    yt_dlp = _yt_dlp()
     try:
-        with yt_dlp.YoutubeDL(_ydl_opts(secrets, {"skip_download": True})) as ydl:
-            info = ydl.extract_info(f"https://www.youtube.com/shorts/{video_id}", download=False)
-    except Exception as e:
-        raise PublishError(f"couldn't read Short {video_id}: {str(e)[:300]}")
+        info = _with_fallback(secrets, {"skip_download": True}, lambda ydl: ydl.extract_info(
+            f"https://www.youtube.com/shorts/{video_id}", download=False), _CLIENTS)
+    except PublishError as e:
+        raise PublishError(f"couldn't read Short {video_id}: {e}")
     return {k: info.get(k) for k in ("id", "title", "description", "duration", "upload_date",
                                        "width", "height", "availability", "live_status")}
 
 
 def download(video_id: str, dest: Path, secrets: Secrets, log=print) -> None:
-    yt_dlp = _yt_dlp()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    opts = _ydl_opts(secrets, {
+    opts = {
         # H.264 + AAC in MP4 plays everywhere X and Instagram accept.
         "format": "bv*[vcodec^=avc1][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
         "merge_output_format": "mp4",
         "outtmpl": str(dest.with_suffix("")) + ".%(ext)s",
         "overwrites": True,
-    })
+    }
+    extra = opts
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([f"https://www.youtube.com/shorts/{video_id}"])
-    except Exception as e:
-        raise PublishError(f"couldn't download Short {video_id}: {str(e)[:300]}")
+        _with_fallback(secrets, extra, lambda ydl: ydl.download(
+            [f"https://www.youtube.com/shorts/{video_id}"]), _CLIENTS, log)
+    except PublishError as e:
+        raise PublishError(f"couldn't download Short {video_id}: {e}")
     if not dest.exists():
         got = sorted(dest.parent.glob(dest.stem + ".*"))
         if got:
@@ -172,8 +206,14 @@ def _connected(settings, secrets, cfg):
                    PUBLISHERS[settings.accounts[a].platform].secrets_needed(settings.accounts[a]))]
 
 
+_CLIENTS = None
+
+
 def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=print) -> int:
+    global _CLIENTS
     raw = settings.youtube_repost
+    if raw and raw.get("player_clients"):
+        _CLIENTS = [None if c in (None, "default") else c for c in raw["player_clients"]]
     cfg = {**DEFAULTS, **(raw or {})}
     if not raw or not cfg.get("enabled", True) or not cfg.get("channel"):
         log("YouTube reposting is off (set youtube_repost in config/accounts.yaml).")

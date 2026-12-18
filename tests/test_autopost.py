@@ -592,3 +592,29 @@ def test_channel_url_forms():
     assert channel_url("@gutflixx") == "https://www.youtube.com/@gutflixx/shorts"
     assert channel_url("gutflixx") == "https://www.youtube.com/@gutflixx/shorts"
     assert channel_url("https://www.youtube.com/@gutflixx/videos") == "https://www.youtube.com/@gutflixx/shorts"
+
+
+def test_youtube_falls_back_to_another_player_client(proj, monkeypatch):
+    import sys, types
+    from autopost import youtube_source as ys
+    ys._working["client"] = "unset"
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + YT_CFG)
+    tried = []
+
+    class YDL:
+        def __init__(self, opts):
+            self.client = (opts.get("extractor_args") or {}).get("youtube", {}).get("player_client", [None])[0]
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def extract_info(self, url, download=False):
+            if url.endswith("/shorts"):
+                return {"entries": [{"id": "new1", "title": "t"}]}
+            tried.append(self.client)
+            if self.client in (None, "tv_simply"):
+                raise RuntimeError("Sign in to confirm you're not a bot")
+            return dict(SHORTS[0], availability="public", live_status="not_live")
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=YDL))
+    s, st = load_settings(proj), State(proj / "state" / "posted.json")
+    assert ys.sync(s, SECRETS, st, datetime(2026, 12, 18, 3, tzinfo=timezone.utc), lambda *a: None) == 0
+    assert tried == [None, "tv_simply", "web_safari"]
+    assert ys._working["client"] == "web_safari"
