@@ -34,10 +34,8 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      # yt-dlp needs Deno to solve YouTube's JavaScript checks, and ffmpeg to join video + audio.
+      # yt-dlp needs Deno (installed from requirements.txt) for YouTube's checks, and ffmpeg to join video + audio.
       - run: |
-          curl -fsSL https://deno.land/install.sh | sh -s -- -y >/dev/null
-          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
           pip install -r requirements.txt
           pip install -U "yt-dlp[default]"     # always the newest: YouTube changes often
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)

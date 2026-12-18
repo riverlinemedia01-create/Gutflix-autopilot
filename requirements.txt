@@ -1,3 +1,4 @@
 requests>=2.31
 PyYAML>=6.0
 yt-dlp[default]
+deno          # JavaScript runtime yt-dlp needs for YouTube (official Deno binary from PyPI)

@@ -483,6 +483,7 @@ youtube_repost:
   channel: "@gutflixx"
   time: "18:30"
   accounts: [xa, ig]
+  mode: backlog
 """
 SHORTS = [  # channel Shorts tab, newest first
     {"id": "new1", "title": "Is ghee bad for your gut? #shorts", "description": "Myth vs science.\n#GutHealth",
@@ -670,3 +671,55 @@ def test_drive_waits_until_youtube_is_done(proj, monkeypatch):
     # day 22: YouTube has nothing left -> Drive gets the slot
     ys.sync(s, sec, st, day(22), q); drive.sync(s, sec, st, day(22), q, called_from_youtube=True)
     assert [p.id for p in load_posts(s) if p.id.startswith("drive-")] == ["drive-2026-12-22"]
+
+
+def test_youtube_new_only(proj, monkeypatch):
+    """Only Shorts that appear after setup are reposted: at 8 PM that day, 1h+ after going up."""
+    import sys, types
+    from autopost import youtube_source as ys
+    ys._working["client"] = "unset"
+    cfg = YT_CFG.replace("mode: backlog", "mode: new_only").replace('time: "18:30"', 'time: "20:00"')
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + cfg)
+    channel = [{"id": "old1", "title": "Old short"}, {"id": "old2", "title": "Older short"}]
+    up = {}   # id -> unix time it went up
+
+    class YDL:
+        def __init__(self, opts): self.opts = opts
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def extract_info(self, url, download=False):
+            if url.endswith("/shorts"):
+                return {"entries": list(channel)}
+            vid = url.rsplit("/", 1)[1]
+            return {"id": vid, "title": next(c["title"] for c in channel if c["id"] == vid),
+                    "description": "Desc #GutHealth", "duration": 40, "width": 1080, "height": 1920,
+                    "timestamp": up.get(vid), "availability": "public", "live_status": "not_live"}
+        def download(self, urls):
+            out = Path(self.opts["outtmpl"].replace("%(ext)s", "mp4")); out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"mp4")
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=YDL))
+    s, st, q = load_settings(proj), State(proj / "state" / "posted.json"), (lambda *a: None)
+    ist = s.timezone
+    at = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=ist)
+
+    # first run: the 2 existing Shorts are noted as old, nothing scheduled
+    assert ys.sync(s, SECRETS, st, at(18, 14), q) == 0
+    assert not (proj / "posts" / "youtube").exists()
+    # 7 PM: a new Short goes up; seen at 7:10 PM -> reposted at 8 PM
+    channel.insert(0, {"id": "new1", "title": "Constipation myth"})
+    up["new1"] = int(at(18, 19).timestamp())
+    ys.sync(s, SECRETS, st, at(18, 19, 10), q)
+    (p1,) = load_posts(s)
+    assert p1.id == "yt-new1" and p1.publish_at == at(18, 20)
+    assert [t.account for t in p1.targets] == ["xa", "ig"]
+    # a late upload at 8:30 PM is reposted at 9:30 PM (1 hour buffer), not straight away
+    channel.insert(0, {"id": "late", "title": "Late one"})
+    up["late"] = int(at(18, 20, 30).timestamp())
+    ys.sync(s, SECRETS, st, at(18, 20, 45), q)
+    late = [p for p in load_posts(s) if p.id == "yt-late"][0]
+    assert late.publish_at == at(18, 21, 30)
+    # due ones are downloaded; old Shorts are never scheduled
+    ys.sync(s, SECRETS, st, at(18, 20, 50), q)
+    assert (proj / "media" / "youtube" / "new1.mp4").exists()
+    assert not (proj / "media" / "youtube" / "late.mp4").exists()
+    assert {p.id for p in load_posts(s)} == {"yt-new1", "yt-late"}

@@ -39,6 +39,8 @@ DEFAULTS = {
     "published_after": None,      # e.g. 2026-11-01: never repost Shorts published before this
     "max_seconds": 180,
     "only_when_drive_empty": False,
+    "mode": "new_only",           # new_only: only Shorts published after setup | backlog: one a day
+    "buffer_minutes": 60,         # never repost sooner than this after the Short went up
     "x_text": "{title}",
     "instagram_caption": "{title}\n\n{description}",
 }
@@ -135,8 +137,8 @@ def details(video_id: str, secrets: Secrets) -> dict:
             f"https://www.youtube.com/shorts/{video_id}", download=False), _CLIENTS)
     except PublishError as e:
         raise PublishError(f"couldn't read Short {video_id}: {e}")
-    return {k: info.get(k) for k in ("id", "title", "description", "duration", "upload_date",
-                                       "width", "height", "availability", "live_status")}
+    return {k: info.get(k) for k in ("id", "title", "description", "duration", "upload_date", "timestamp",
+                                       "release_timestamp", "width", "height", "availability", "live_status")}
 
 
 def download(video_id: str, dest: Path, secrets: Secrets, log=print) -> None:
@@ -250,6 +252,13 @@ def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=
     skipped: dict = ystate.setdefault("skipped", {})
     rc = 0
 
+    if cfg["mode"] == "new_only":
+        rc = _sync_new_only(settings, secrets, cfg, ystate, now, log)
+        ypath.parent.mkdir(parents=True, exist_ok=True)
+        ypath.write_text(json.dumps(ystate, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                         encoding="utf-8")
+        return max(rc, _download_due(settings, secrets, state, now, log))
+
     today = now.astimezone(settings.timezone).date().isoformat()
     if today not in days and cfg.get("only_when_drive_empty") and _drive_has_today(root, today):
         log("YouTube: today's slot is taken by a Drive Short, so no YouTube repost today.")
@@ -319,8 +328,13 @@ def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=
         ypath.write_text(json.dumps(ystate, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
                          encoding="utf-8")
 
-    # Download the video of anything due now and not yet posted.
-    ydir = root / "posts" / "youtube"
+    return max(rc, _download_due(settings, secrets, state, now, log))
+
+
+def _download_due(settings, secrets, state, now, log) -> int:
+    """Download the video of anything due now and not yet posted."""
+    rc = 0
+    ydir = settings.root / "posts" / "youtube"
     if ydir.exists():
         for post in load_posts(settings, ydir):
             for t in post.targets:
@@ -334,6 +348,68 @@ def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=
                         except PublishError as e:
                             log(f"ERROR: {e}")
                             rc = 1
+    return rc
+
+
+def _sync_new_only(settings, secrets, cfg, ystate, now, log) -> int:
+    """Repost each Short that appears on the channel after setup, at the daily time
+    (8 PM) on the day it goes up, and never sooner than buffer_minutes after it went up."""
+    from datetime import timedelta
+    seen: dict = ystate.setdefault("seen", {})
+    used: dict = ystate.setdefault("used", {})
+    try:
+        shorts = list_shorts(cfg["channel"], secrets)
+    except PublishError as e:
+        log(f"ERROR: {e}")
+        return 1
+    stamp = now.isoformat(timespec="minutes")
+    if not seen:
+        # First run: everything already on the channel is old. Nothing gets reposted.
+        for s_ in shorts:
+            seen[s_["id"]] = {"first_seen": stamp, "title": s_["title"], "old": True}
+        log(f"YouTube: noted the {len(shorts)} Shorts already on the channel as old. "
+            "Only Shorts published from now on will be reposted.")
+        return 0
+    new = [s_ for s_ in shorts if s_["id"] not in seen]
+    if not new:
+        log(f"YouTube: no new Shorts ({len(shorts)} on the channel, all seen before).")
+        return 0
+    rc = 0
+    hh, mm = (int(x) for x in str(cfg["time"]).split(":"))
+    buffer = timedelta(minutes=int(cfg["buffer_minutes"]))
+    for s_ in reversed(new):  # oldest new one first
+        seen[s_["id"]] = {"first_seen": stamp, "title": s_["title"]}
+        try:
+            d = details(s_["id"], secrets)
+        except PublishError as e:
+            log(f"  couldn't read details of '{s_['title']}', posting with its title only ({e})")
+            d = {"id": s_["id"], "title": s_["title"], "description": ""}
+        if d.get("width") and d.get("height") and d["width"] > d["height"]:
+            log(f"  skipping '{s_['title']}': horizontal, not a Short")
+            continue
+        if d.get("duration") and d["duration"] > cfg["max_seconds"]:
+            log(f"  skipping '{s_['title']}': longer than a Short")
+            continue
+        local = now.astimezone(settings.timezone)
+        went_up = None
+        ts = d.get("timestamp") or d.get("release_timestamp")
+        if ts:
+            went_up = datetime.fromtimestamp(int(ts), tz=settings.timezone)
+        earliest = (went_up or local) + buffer   # first seen is always after it went up
+        slot = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        when = max(slot, earliest)
+        day = when.date().isoformat()
+        post = build_post(settings, cfg, d, day)
+        post["id"] = f"yt-{s_['id']}"
+        post["publish_at"] = when.strftime("%Y-%m-%d %H:%M")
+        out = settings.root / "posts" / "youtube" / f"{day}-{s_['id']}.yaml"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("# Made automatically when this Short appeared on YouTube. Edit it before "
+                       f"{post['publish_at']} to change the wording, or set enabled: false to skip.\n"
+                       + yaml.safe_dump(post, sort_keys=False, allow_unicode=True, width=1000),
+                       encoding="utf-8")
+        used[s_["id"]] = {"post": post["id"], "title": d.get("title"), "day": day}
+        log(f"YouTube: new Short '{d.get('title')}' -> reposting at {post['publish_at']}")
     return rc
 
 
