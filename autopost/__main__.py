@@ -29,6 +29,10 @@ def main(argv=None) -> int:
     ds.add_argument("--now", help="pretend it is this time (for testing)")
     dp = sub.add_parser("drive-preview", help="list the upcoming Drive Shorts and their titles")
     dp.add_argument("--days", type=int, default=60)
+    ys = sub.add_parser("youtube-sync", help="schedule today's Short from the YouTube channel")
+    ys.add_argument("--now", help="pretend it is this time (for testing)")
+    yp = sub.add_parser("youtube-preview", help="list the channel's Shorts not reposted yet")
+    yp.add_argument("--count", type=int, default=15)
     rt = sub.add_parser("retry", help="let a failed or missed post try again")
     rt.add_argument("key", help="POST_ID to retry all its targets, or POST_ID::ACCOUNT")
 
@@ -78,6 +82,16 @@ def main(argv=None) -> int:
         if a.cmd == "drive-preview":
             from .drive import preview
             preview(settings, Secrets(), a.days)
+            return 0
+
+        if a.cmd == "youtube-sync":
+            from .youtube_source import sync as ysync
+            now = parse_time(a.now, settings.timezone) if a.now else datetime.now(timezone.utc)
+            return ysync(settings, Secrets(), state, now)
+
+        if a.cmd == "youtube-preview":
+            from .youtube_source import preview as ypreview
+            ypreview(settings, Secrets(), a.count)
             return 0
 
         if a.cmd == "retry":

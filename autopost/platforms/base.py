@@ -58,16 +58,23 @@ def is_drive(ref: str) -> bool:
     return ref.startswith("drive:")
 
 
+def is_youtube(ref: str) -> bool:
+    """Media written as yt:<video id>.mp4 is downloaded from the YouTube channel."""
+    return ref.startswith("yt:")
+
+
 def local_path(settings: Settings, ref: str) -> Path:
     if is_drive(ref):
         return settings.root / "media" / "drive" / ref[len("drive:"):]
+    if is_youtube(ref):
+        return settings.root / "media" / "youtube" / ref[len("yt:"):]
     p = Path(ref)
     return p if p.is_absolute() else settings.root / p
 
 
 def media_present(settings: Settings, ref: str) -> bool:
     """Drive files are downloaded just before posting, so they count as present."""
-    return is_drive(ref) or local_path(settings, ref).exists()
+    return is_drive(ref) or is_youtube(ref) or local_path(settings, ref).exists()
 
 
 def kind_of(ref: str) -> str:
@@ -86,6 +93,12 @@ def mime_of(path: str) -> str:
 def public_url(settings: Settings, ref: str, secrets=None) -> str:
     if is_url(ref):
         return ref
+    if is_youtube(ref):
+        if not settings.media_base_url:
+            raise PublishError("Instagram needs a public link to the downloaded YouTube video. "
+                               "Set up the R2 media hosting in README section 4, then set media_base_url.",
+                               retriable=False)
+        return settings.media_base_url + "youtube/" + quote(ref[len("yt:"):])
     if is_drive(ref):
         name = ref[len("drive:"):]
         if settings.media_base_url:  # synced to R2 / your own host

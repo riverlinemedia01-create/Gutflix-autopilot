@@ -52,7 +52,7 @@ class Instagram(Publisher):
                 errs.append(f"{m}: Instagram's API only accepts JPEG images")
             if k == "unknown":
                 errs.append(f"{m}: not an image or video")
-            if not is_url(m) and not is_drive(m):
+            if not is_url(m) and not is_drive(m) and not m.startswith("yt:"):
                 if not local_path(settings, m).exists():
                     errs.append(f"media file not found: {m}")
                 if not settings.media_base_url:

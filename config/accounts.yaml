@@ -38,7 +38,8 @@ accounts:
 # Daily Shorts from Google Drive: one new Short a day, taken from these sources in order.
 # Needs the GOOGLE_API_KEY secret, and each folder shared as "Anyone with the link".
 drive_daily:
-  enabled: true
+  enabled: false                      # off: all 21 Drive Shorts went out on X by Dec 16. The
+                                      # YouTube repost below replaces it (both on could repeat videos).
   time: "18:30"                       # each day, in the timezone above
   accounts: [gutflix-instagram, gutflix-x]   # Reels + X videos for now; add gutflix-youtube for Shorts
   sources:
@@ -72,6 +73,20 @@ drive_daily:
   youtube_privacy: public
   instagram_caption: "{text}\n\n{hashtags} #reels"
   x_text: "{title} {hashtags}"
+
+# Repost the gutflixx YouTube channel's Shorts: one a day, with each Short's own YouTube
+# title and description. Uses the unofficial yt-dlp downloader (see README section 5b).
+youtube_repost:
+  enabled: true
+  channel: "@gutflixx"
+  time: "18:30"
+  accounts: [gutflix-instagram, gutflix-x]
+  order: newest_first                 # newest_first | oldest_first
+  published_after:                    # e.g. 2026-11-01 to never repost older Shorts
+  max_seconds: 180
+  # {title} {description} {url} {date} are available
+  x_text: "{title}"
+  instagram_caption: "{title}\n\n{description}"
 
 # Groups let one post target many accounts at once.
 groups:

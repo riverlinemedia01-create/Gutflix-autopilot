@@ -172,6 +172,38 @@ else still posts. If you don't want Drive posting, set `enabled: false`.
   from Drive through the API key. If Instagram reports that it can't fetch the media, set up
   the R2 option in section 4. Synced Drive videos are then served from there.
 
+## 5b. Repost Shorts from the gutflixx YouTube channel
+
+Set up under `youtube_repost:` in `config/accounts.yaml`. Every day at 18:30 IST, the tool takes
+the **newest Short on the channel that it hasn't reposted yet**, downloads it, and posts it to X
+(and to Instagram once that's connected). It uses the Short's own YouTube title, plus the
+description on Instagram. A Short uploaded today goes out today. On days with no new upload, it
+works back through older Shorts. Daily Drive posting is switched off, so the same video can't go
+out twice.
+
+- **To never repost older Shorts**, set `published_after: 2026-12-01` (any date). Use this if older
+  Shorts are the same videos that already went out from Drive.
+- **To work through the channel from its first Short**, set `order: oldest_first`.
+- `python -m autopost youtube-preview` lists the Shorts still waiting.
+
+**How it downloads, and the risk.** YouTube's official API can't hand out video files, so the tool
+uses **yt-dlp**, an unofficial downloader. YouTube's terms don't allow downloading outside its own
+apps, even your own videos, and YouTube sometimes blocks downloads from GitHub's servers. When that
+happens, the day's post is retried on later runs and GitHub emails you about the failed run.
+
+If the logs say **"Sign in to confirm you're not a bot"**:
+1. Make a **spare** Google account. Don't use the one that owns the channel, because these
+   cookies let anyone act as that account.
+2. Sign in to YouTube with it and export its cookies as `cookies.txt` (for example with the
+   "Get cookies.txt LOCALLY" browser extension).
+3. Save the file's whole contents as the secret `YT_COOKIES`.
+
+These cookies expire after a while, so you may need to repeat this now and then.
+
+**Instagram** can't download from your computer or GitHub. It needs a public link to each video,
+so YouTube reposts to Instagram need the R2 media hosting from section 4 (`media_base_url`).
+Until that's set up, they go to X only.
+
 ## 5. Write posts
 
 Copy a file from `examples/posts/` into `posts/`, change it, add its media to `media/`, and push.

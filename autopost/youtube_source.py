@@ -1,0 +1,284 @@
+"""Daily repost of the gutflixx YouTube channel's Shorts to X and Instagram.
+
+Each day `python -m autopost youtube-sync`:
+  1. lists the channel's Shorts tab (newest first),
+  2. picks the newest Short that hasn't been reposted yet (or the oldest, if order: oldest_first),
+  3. writes a normal post file for it in posts/youtube/<date>.yaml, using the Short's
+     own YouTube title and description, and
+  4. downloads the video of any post that is due now into media/youtube/.
+
+It uses yt-dlp, an unofficial downloader. YouTube's terms don't allow downloading
+outside its own apps, and YouTube sometimes blocks it on GitHub's servers. When that
+happens the day's post is retried on the next runs and you get GitHub's failure email.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+from .config import Secrets, Settings
+from .platforms import PUBLISHERS
+from .platforms.base import PublishError, local_path
+from .platforms.x import weighted_length
+from .posts import load_posts
+from .state import State
+
+DONE = ("posted", "missed", "failed")
+X_MAX_SECONDS = 140
+
+DEFAULTS = {
+    "time": "18:30",
+    "order": "newest_first",      # newest_first | oldest_first
+    "published_after": None,      # e.g. 2026-11-01: never repost Shorts published before this
+    "max_seconds": 180,
+    "x_text": "{title}",
+    "instagram_caption": "{title}\n\n{description}",
+}
+
+
+class _Safe(dict):
+    def __missing__(self, k):
+        return "{" + k + "}"
+
+
+def _ydl_opts(secrets: Secrets, extra: dict | None = None) -> dict:
+    opts = {"quiet": True, "no_warnings": True, "noprogress": True, "retries": 3}
+    cookies = secrets.get("YT_COOKIES", required=False)
+    if cookies:  # optional: a cookies.txt export, for when YouTube asks to "confirm you're not a bot"
+        fd, path = tempfile.mkstemp(suffix=".txt")
+        with os.fdopen(fd, "w") as f:
+            f.write(cookies)
+        opts["cookiefile"] = path
+    opts.update(extra or {})
+    return opts
+
+
+def _yt_dlp():
+    try:
+        import yt_dlp
+    except ImportError as e:
+        raise PublishError("yt-dlp isn't installed (the workflow installs it with pip)") from e
+    return yt_dlp
+
+
+def channel_url(channel: str) -> str:
+    channel = channel.strip()
+    if channel.startswith("http"):
+        base = channel.rstrip("/")
+        base = re.sub(r"/(shorts|videos|featured)$", "", base)
+    else:
+        base = "https://www.youtube.com/" + (channel if channel.startswith(("@", "channel/")) else "@" + channel)
+    return base + "/shorts"
+
+
+def list_shorts(channel: str, secrets: Secrets) -> list[dict]:
+    """Shorts on the channel, newest first: [{'id', 'title'}]."""
+    yt_dlp = _yt_dlp()
+    try:
+        with yt_dlp.YoutubeDL(_ydl_opts(secrets, {"extract_flat": "in_playlist"})) as ydl:
+            info = ydl.extract_info(channel_url(channel), download=False)
+    except Exception as e:  # yt-dlp raises its own DownloadError types
+        raise PublishError(f"couldn't list the channel's Shorts: {str(e)[:300]}")
+    out = []
+    for e in info.get("entries") or []:
+        if e and e.get("id"):
+            out.append({"id": e["id"], "title": e.get("title") or ""})
+    return out
+
+
+def details(video_id: str, secrets: Secrets) -> dict:
+    yt_dlp = _yt_dlp()
+    try:
+        with yt_dlp.YoutubeDL(_ydl_opts(secrets, {"skip_download": True})) as ydl:
+            info = ydl.extract_info(f"https://www.youtube.com/shorts/{video_id}", download=False)
+    except Exception as e:
+        raise PublishError(f"couldn't read Short {video_id}: {str(e)[:300]}")
+    return {k: info.get(k) for k in ("id", "title", "description", "duration", "upload_date",
+                                       "width", "height", "availability", "live_status")}
+
+
+def download(video_id: str, dest: Path, secrets: Secrets, log=print) -> None:
+    yt_dlp = _yt_dlp()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    opts = _ydl_opts(secrets, {
+        # H.264 + AAC in MP4 plays everywhere X and Instagram accept.
+        "format": "bv*[vcodec^=avc1][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+        "merge_output_format": "mp4",
+        "outtmpl": str(dest.with_suffix("")) + ".%(ext)s",
+        "overwrites": True,
+    })
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([f"https://www.youtube.com/shorts/{video_id}"])
+    except Exception as e:
+        raise PublishError(f"couldn't download Short {video_id}: {str(e)[:300]}")
+    if not dest.exists():
+        got = sorted(dest.parent.glob(dest.stem + ".*"))
+        if got:
+            os.replace(got[0], dest)
+    if not dest.exists():
+        raise PublishError(f"download of {video_id} produced no file")
+    log(f"  downloaded {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
+
+
+def _fit_x(text: str) -> str:
+    while weighted_length(text) > 280:
+        text = text[:-2].rstrip() + "…"
+    return text
+
+
+def build_post(settings: Settings, cfg: dict, d: dict, day: str) -> dict:
+    title = (d.get("title") or "").strip()
+    desc = (d.get("description") or "").strip()
+    vals = _Safe(title=title, description=desc, date=day, id=d["id"],
+                 url=f"https://youtube.com/shorts/{d['id']}")
+    ref = f"yt:{d['id']}.mp4"
+    dur = d.get("duration")
+    targets, notes = [], []
+    for acct in settings.resolve_targets(cfg.get("accounts") or list(settings.accounts)):
+        platform = settings.accounts[acct].platform
+        if platform == "instagram":
+            cap = re.sub(r"\n{3,}", "\n\n", cfg["instagram_caption"].format_map(vals)).strip()
+            # Instagram allows 30 hashtags: drop extras from the end
+            while cap.count("#") > 30:
+                cap = cap[:cap.rfind("#")].rstrip()
+            targets.append({"account": acct, "type": "reel", "media": [ref], "caption": cap[:2200]})
+        elif platform == "x":
+            if dur and dur > X_MAX_SECONDS:
+                notes.append(f"{acct} left out: {dur:.0f}s is over X's {X_MAX_SECONDS}s limit without Premium")
+                continue
+            targets.append({"account": acct, "media": [ref],
+                            "text": _fit_x(re.sub(r"[ \t]+", " ", cfg["x_text"].format_map(vals)).strip())})
+        else:
+            notes.append(f"{acct} left out: reposting to YouTube itself makes no sense")
+    post = {"id": f"yt-{day}", "publish_at": f"{day} {cfg['time']}",
+            "youtube": {"id": d["id"], "title": title, "uploaded": d.get("upload_date")},
+            "targets": targets}
+    if notes:
+        post["notes"] = notes
+    return post
+
+
+def _connected(settings, secrets, cfg):
+    return [a for a in settings.resolve_targets(cfg.get("accounts") or list(settings.accounts))
+            if all(secrets.has(*alts) for alts in
+                   PUBLISHERS[settings.accounts[a].platform].secrets_needed(settings.accounts[a]))]
+
+
+def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=print) -> int:
+    raw = settings.youtube_repost
+    cfg = {**DEFAULTS, **(raw or {})}
+    if not raw or not cfg.get("enabled", True) or not cfg.get("channel"):
+        log("YouTube reposting is off (set youtube_repost in config/accounts.yaml).")
+        return 0
+    if not _connected(settings, secrets, cfg):
+        log("YouTube reposting is waiting: none of its accounts are connected yet.")
+        return 0
+
+    root = settings.root
+    ypath = root / "state" / "youtube.json"
+    ystate = json.loads(ypath.read_text()) if ypath.exists() else {}
+    used: dict = ystate.setdefault("used", {})
+    days: dict = ystate.setdefault("days", {})
+    skipped: dict = ystate.setdefault("skipped", {})
+    rc = 0
+
+    today = now.astimezone(settings.timezone).date().isoformat()
+    if today not in days:
+        try:
+            shorts = list_shorts(cfg["channel"], secrets)
+        except PublishError as e:
+            # Not recorded as done, so the next run tries again today.
+            log(f"ERROR: {e}")
+            log("If this says 'confirm you're not a bot', add the YT_COOKIES secret (README).")
+            return 1
+        if cfg["order"] == "oldest_first":
+            shorts = list(reversed(shorts))
+        after = str(cfg["published_after"]).replace("-", "") if cfg.get("published_after") else None
+        log(f"YouTube: {len(shorts)} Shorts on the channel, "
+            f"{sum(1 for s in shorts if s['id'] not in used and s['id'] not in skipped)} not reposted yet")
+        chosen = None
+        for s in shorts:
+            if s["id"] in used or s["id"] in skipped:
+                continue
+            try:
+                d = details(s["id"], secrets)
+            except PublishError as e:
+                log(f"ERROR: {e}")
+                return 1
+            if d.get("live_status") not in (None, "not_live", "was_live") or \
+                    d.get("availability") not in (None, "public", "unlisted"):
+                skipped[s["id"]] = {"title": d.get("title"), "reason": "not a public, finished video"}
+                continue
+            if after and d.get("upload_date") and d["upload_date"] < after:
+                if cfg["order"] == "newest_first":
+                    break  # everything after this is older still
+                skipped[s["id"]] = {"title": d.get("title"), "reason": f"published before {cfg['published_after']}"}
+                continue
+            if d.get("duration") and d["duration"] > cfg["max_seconds"]:
+                skipped[s["id"]] = {"title": d.get("title"), "reason": f"{d['duration']}s is longer than a Short"}
+                continue
+            chosen = d
+            break
+        if not chosen:
+            log("WARNING: no Shorts left to repost from the channel; nothing scheduled today.")
+            days[today] = None
+            rc = 1
+        else:
+            post = build_post(settings, cfg, chosen, today)
+            out = root / "posts" / "youtube" / f"{today}.yaml"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text("# Made automatically from the YouTube channel. Edit it before "
+                           f"{cfg['time']} to change today's wording, or set enabled: false to skip.\n"
+                           + yaml.safe_dump(post, sort_keys=False, allow_unicode=True, width=1000),
+                           encoding="utf-8")
+            used[chosen["id"]] = {"post": post["id"], "title": chosen.get("title"), "day": today}
+            days[today] = post["id"]
+            log(f"Scheduled YouTube Short '{chosen.get('title')}' ({chosen['id']}) for {today} {cfg['time']}")
+            for n in post.get("notes", []):
+                log(f"  note: {n}")
+        ypath.parent.mkdir(parents=True, exist_ok=True)
+        ypath.write_text(json.dumps(ystate, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                         encoding="utf-8")
+
+    # Download the video of anything due now and not yet posted.
+    ydir = root / "posts" / "youtube"
+    if ydir.exists():
+        for post in load_posts(settings, ydir):
+            for t in post.targets:
+                if t.publish_at > now or state.status(t.key) in DONE:
+                    continue
+                for ref in [r for r in (t.fields.get("media") or []) if str(r).startswith("yt:")]:
+                    dest = local_path(settings, ref)
+                    if not dest.exists():
+                        try:
+                            download(ref[3:].rsplit(".", 1)[0], dest, secrets, log)
+                        except PublishError as e:
+                            log(f"ERROR: {e}")
+                            rc = 1
+    return rc
+
+
+def preview(settings: Settings, secrets: Secrets, count: int = 15, log=print) -> None:
+    cfg = {**DEFAULTS, **(settings.youtube_repost or {})}
+    ypath = settings.root / "state" / "youtube.json"
+    used = (json.loads(ypath.read_text()) if ypath.exists() else {}).get("used", {})
+    shorts = list_shorts(cfg["channel"], secrets)
+    if cfg["order"] == "oldest_first":
+        shorts = list(reversed(shorts))
+    n = 0
+    for s in shorts:
+        if s["id"] in used:
+            continue
+        n += 1
+        log(f"{n:3}. {s['title']}  (youtube.com/shorts/{s['id']})")
+        if n >= count:
+            break
+    log(f"{sum(1 for s in shorts if s['id'] not in used)} Shorts not reposted yet.")

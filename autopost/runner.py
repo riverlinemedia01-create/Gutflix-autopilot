@@ -38,6 +38,9 @@ def validate_all(settings: Settings, secrets: Secrets | None = None,
             used |= set(settings.resolve_targets(dd.get("accounts") or list(settings.accounts)))
             if not secrets.has("GOOGLE_API_KEY"):
                 errors.append("Drive daily posting: missing secret GOOGLE_API_KEY")
+        yr = settings.youtube_repost
+        if yr and yr.get("enabled", True) and yr.get("channel"):
+            used |= set(settings.resolve_targets(yr.get("accounts") or list(settings.accounts)))
         if not used:
             used = set(settings.accounts)
         for name in sorted(used):
@@ -103,6 +106,19 @@ def run(settings: Settings, secrets: Secrets, state: State, *, now: datetime | N
             # so it still posts if the keys are added before max_late_hours passes.
             log(f"WAITING {label}: account not connected yet (missing {', '.join(missing)})")
             report.append(f"⏸️ {label}: not connected yet (add {', '.join(missing)})")
+            continue
+
+        from .platforms.base import local_path, media_list
+        gone = [m for m in media_list(t.fields) if m.startswith(("yt:", "drive:"))
+                and not local_path(settings, m).exists()]
+        if gone and t.platform != "instagram":
+            attempts = state.get(t.key).get("attempts", 0) + 1
+            status = "failed" if attempts >= settings.max_attempts else "retrying"
+            msg = "the video wasn't downloaded this run (see the 'Schedule today's' step log)"
+            log(f"  {status.upper()} {label}: {msg}")
+            state.record(t.key, status=status, attempts=attempts, last_error=msg)
+            report.append(f"❌ {label} ({status}): {msg}")
+            failures += 1
             continue
 
         log(f"POSTING {label}")

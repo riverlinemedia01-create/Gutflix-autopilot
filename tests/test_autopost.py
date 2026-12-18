@@ -475,3 +475,120 @@ def test_x_custom_secret_names(proj):
     ctx = Context(s, sec, s.accounts["xb"], lambda *a: None)
     assert PUBLISHERS["x"]._creds(ctx) == ("k", "cs", "t", "ts")
     assert all(sec.has(*alts) for alts in PUBLISHERS["x"].secrets_needed(s.accounts["xb"]))
+
+
+# --- YouTube channel repost (yt-dlp faked) ------------------------------------
+YT_CFG = """
+youtube_repost:
+  channel: "@gutflixx"
+  time: "18:30"
+  accounts: [xa, ig]
+"""
+SHORTS = [  # channel Shorts tab, newest first
+    {"id": "new1", "title": "Is ghee bad for your gut? #shorts", "description": "Myth vs science.\n#GutHealth",
+     "duration": 45, "upload_date": "20261217"},
+    {"id": "long", "title": "Long one", "description": "", "duration": 170, "upload_date": "20261215"},
+    {"id": "old1", "title": "Old short", "description": "", "duration": 30, "upload_date": "20261020"},
+]
+
+
+def fake_ytdlp(monkeypatch, fail_download=False, fail_list=False):
+    import sys, types
+    calls = []
+
+    class YDL:
+        def __init__(self, opts):
+            self.opts = opts
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            pass
+        def extract_info(self, url, download=False):
+            calls.append(("info", url))
+            if url.endswith("/shorts"):
+                if fail_list:
+                    raise RuntimeError("Sign in to confirm you're not a bot")
+                assert url == "https://www.youtube.com/@gutflixx/shorts"
+                return {"entries": [{"id": s["id"], "title": s["title"]} for s in SHORTS]}
+            vid = url.rsplit("/", 1)[1]
+            return dict(next(s for s in SHORTS if s["id"] == vid), availability="public", live_status="not_live")
+        def download(self, urls):
+            calls.append(("download", urls[0]))
+            if fail_download:
+                raise RuntimeError("HTTP Error 403")
+            out = Path(self.opts["outtmpl"].replace("%(ext)s", "mp4"))
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"mp4")
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=YDL))
+    return calls
+
+
+def test_youtube_repost_daily(proj, monkeypatch):
+    from autopost import youtube_source as ys
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + YT_CFG)
+    calls = fake_ytdlp(monkeypatch)
+    s, st = load_settings(proj), State(proj / "state" / "posted.json")
+    quiet = lambda *a: None
+
+    assert ys.sync(s, SECRETS, st, datetime(2026, 12, 18, 3, tzinfo=timezone.utc), quiet) == 0
+    (post,) = load_posts(s)
+    assert post.id == "yt-2026-12-18"
+    x, ig = (t.fields for t in post.targets)
+    assert x == {"media": ["yt:new1.mp4"], "text": "Is ghee bad for your gut? #shorts"}
+    assert ig["caption"] == "Is ghee bad for your gut? #shorts\n\nMyth vs science.\n#GutHealth"
+    assert not any(c[0] == "download" for c in calls)          # not due yet
+    assert validate_all(s, state=st)[0] == []
+
+    # evening: due -> downloaded, then the runner posts it (publisher faked)
+    ys.sync(s, SECRETS, st, datetime(2026, 12, 18, 13, 5, tzinfo=timezone.utc), quiet)
+    assert (proj / "media" / "youtube" / "new1.mp4").exists()
+    fake, fake_ig = FakePub(), FakePub()
+    monkeypatch.setitem(PUBLISHERS, "x", fake)
+    monkeypatch.setitem(PUBLISHERS, "instagram", fake_ig)
+    run(s, SECRETS, st, now=datetime(2026, 12, 18, 13, 5, tzinfo=timezone.utc), log=quiet)
+    assert fake.calls == ["yt-2026-12-18::xa"] and fake_ig.calls == ["yt-2026-12-18::ig"]
+
+    # next day: the 170s Short goes to Instagram only; the day after, the old one
+    ys.sync(s, SECRETS, st, datetime(2026, 12, 19, 3, tzinfo=timezone.utc), quiet)
+    nxt = [p for p in load_posts(s) if p.id == "yt-2026-12-19"][0]
+    assert [t.account for t in nxt.targets] == ["ig"]
+
+
+def test_youtube_published_after_and_blocked(proj, monkeypatch):
+    from autopost import youtube_source as ys
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + YT_CFG + "  published_after: 2026-12-01\n")
+    fake_ytdlp(monkeypatch)
+    s, st = load_settings(proj), State(proj / "state" / "posted.json")
+    q = lambda *a: None
+    for day in (18, 19):
+        ys.sync(s, SECRETS, st, datetime(2026, 12, day, 3, tzinfo=timezone.utc), q)
+    assert ys.sync(s, SECRETS, st, datetime(2026, 12, 20, 3, tzinfo=timezone.utc), q) == 1   # old1 excluded
+    assert {p.id for p in load_posts(s)} == {"yt-2026-12-18", "yt-2026-12-19"}
+
+    # YouTube blocks listing: nothing recorded, so the next run tries again the same day
+    (proj / "state" / "youtube.json").unlink()
+    for p in (proj / "posts" / "youtube").glob("*"):
+        p.unlink()
+    fake_ytdlp(monkeypatch, fail_list=True)
+    assert ys.sync(s, SECRETS, st, datetime(2026, 12, 21, 3, tzinfo=timezone.utc), q) == 1
+    assert not (proj / "state" / "youtube.json").exists()
+
+
+def test_youtube_download_blocked_retries(proj, monkeypatch):
+    from autopost import youtube_source as ys
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + YT_CFG)
+    fake_ytdlp(monkeypatch, fail_download=True)
+    s, st = load_settings(proj), State(proj / "state" / "posted.json")
+    q, evening = (lambda *a: None), datetime(2026, 12, 18, 13, 5, tzinfo=timezone.utc)
+    ys.sync(s, SECRETS, st, datetime(2026, 12, 18, 3, tzinfo=timezone.utc), q)
+    assert ys.sync(s, SECRETS, st, evening, q) == 1
+    monkeypatch.setitem(PUBLISHERS, "instagram", FakePub())
+    assert run(s, SECRETS, st, now=evening, log=q) == 1
+    assert st.status("yt-2026-12-18::xa") == "retrying"          # tried again on the next run
+
+
+def test_channel_url_forms():
+    from autopost.youtube_source import channel_url
+    assert channel_url("@gutflixx") == "https://www.youtube.com/@gutflixx/shorts"
+    assert channel_url("gutflixx") == "https://www.youtube.com/@gutflixx/shorts"
+    assert channel_url("https://www.youtube.com/@gutflixx/videos") == "https://www.youtube.com/@gutflixx/shorts"

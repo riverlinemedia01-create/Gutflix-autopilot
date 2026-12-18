@@ -36,6 +36,7 @@ class Settings:
     accounts: dict[str, Account]
     groups: dict[str, list[str]]
     drive_daily: dict = field(default_factory=dict)
+    youtube_repost: dict = field(default_factory=dict)
 
     def resolve_targets(self, ref) -> list[str]:
         """Turn an account name, group name or list of them into account names."""
@@ -96,6 +97,7 @@ def load_settings(root: Path) -> Settings:
         accounts=accounts,
         groups=groups,
         drive_daily=raw.get("drive_daily") or {},
+        youtube_repost=raw.get("youtube_repost") or {},
     )
 
 

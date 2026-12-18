@@ -32,12 +32,24 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - run: pip install -r requirements.txt
+      # yt-dlp needs Deno to solve YouTube's JavaScript checks, and ffmpeg to join video + audio.
+      - run: |
+          curl -fsSL https://deno.land/install.sh | sh -s -- -y >/dev/null
+          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
+          pip install -r requirements.txt
+          pip install -U "yt-dlp[default]"     # always the newest: YouTube changes often
+          command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
 
       - name: Schedule today's Drive video
         env:
           SECRETS_JSON: ${{ toJSON(secrets) }}
         run: python -m autopost drive-sync
+
+      - name: Schedule today's YouTube Short
+        if: ${{ !cancelled() }}
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: python -m autopost youtube-sync
 
       # Optional: copies media/ to a public Cloudflare R2 bucket so Instagram can fetch it.
       # Skipped unless the R2_* secrets exist (README, "Instagram media hosting").
@@ -70,7 +82,7 @@ jobs:
         run: |
           git config user.name  "autopost-bot"
           git config user.email "autopost-bot@users.noreply.github.com"
-          git add state/ posts/drive/ 2>/dev/null || git add state/
+          git add state/; git add posts/drive/ 2>/dev/null || true; git add posts/youtube/ 2>/dev/null || true
           if ! git diff --cached --quiet; then
             git commit -m "autopost: update state [skip ci]"
             git pull --rebase --autostash
