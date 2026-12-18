@@ -420,7 +420,7 @@ def test_drive_order_titles_and_skips(proj, monkeypatch):
     assert titles[5][0] == "क्या 16 घंटे fasting magic है या सिर्फ hype? #Shorts"     # trailing _ -> ?
     assert titles[6][0] == "Gut feeling ya gut science? #Shorts"                   # from the .txt
     ig = [p for p in load_posts(s) if p.id == "drive-2026-12-07"][0].targets[2].fields
-    assert ig["caption"] == "Gut feeling ya gut science?\nPet ki sehat ka sach.\n\n#GutDetective #reels"
+    assert ig["caption"] == "Gut feeling ya gut science?\nPet ki sehat ka sach.\n\n#GutDetective #ScienceBased #reels"
     assert validate_all(s, state=st)[0] == []
 
     # due -> downloaded; then out of videos -> warns once
