@@ -291,8 +291,37 @@ def build_post(settings: Settings, cfg: dict, video: dict, sidecar: str | None, 
     return post
 
 
-def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=print) -> int:
+def _norm(t: str) -> str:
+    t = re.sub(r"#\w+", "", (t or "").lower())
+    return re.sub(r"[^\w]+", "", t)
+
+
+def _youtube_slot(settings: Settings, today: str):
+    """'free' if Drive may post today, else why not. Used when after_youtube is on."""
+    yr = settings.youtube_repost
+    if not (yr and yr.get("enabled", True) and yr.get("channel")):
+        return "free"
+    p = settings.root / "state" / "youtube.json"
+    days = json.loads(p.read_text()).get("days", {}) if p.exists() else {}
+    if today not in days:
+        return "waiting: YouTube hasn't picked today's Short yet"
+    if days[today]:
+        return "today's slot went to a YouTube Short"
+    return "free"  # YouTube had nothing left to repost today
+
+
+def _youtube_titles(root: Path) -> list[str]:
+    p = root / "state" / "youtube.json"
+    used = json.loads(p.read_text()).get("used", {}) if p.exists() else {}
+    return [n for n in (_norm(u.get("title", "")) for u in used.values()) if len(n) >= 12]
+
+
+def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=print,
+         called_from_youtube: bool = False) -> int:
     cfg = {**DEFAULTS, **settings.drive_daily}
+    if cfg.get("after_youtube") and settings.youtube_repost and not called_from_youtube:
+        log("Drive: runs right after the YouTube step (after_youtube is on).")
+        return 0
     if not settings.drive_daily or not cfg.get("enabled", True) or not cfg.get("sources"):
         log("Drive daily posting is off (set drive_daily in config/accounts.yaml).")
         return 0
@@ -316,13 +345,20 @@ def sync(settings: Settings, secrets: Secrets, state: State, now: datetime, log=
     rc = 0
 
     today = now.astimezone(settings.timezone).date().isoformat()
-    if today not in days:
+    slot = _youtube_slot(settings, today) if cfg.get("after_youtube") else "free"
+    if today not in days and slot != "free":
+        log(f"Drive: {slot}, so no Drive Short today.")
+    elif today not in days:
+        yt_titles = _youtube_titles(root)
         videos = collect(cfg, key, log)
         chosen = None
         for v in videos:
             if v["id"] in used or v["id"] in skipped:
                 continue
             why = problem(v, cfg)
+            nv = _norm(clean_name(v["name"]))
+            if not why and len(nv) >= 12 and any(nv.startswith(y) or y.startswith(nv) for y in yt_titles):
+                why = "already reposted from YouTube"
             if why:
                 log(f"Skipping '{v['name'].strip()}' in {v.get('folder')}: {why}")
                 skipped[v["id"]] = {"name": v["name"].strip(), "reason": why}

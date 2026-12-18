@@ -625,7 +625,7 @@ def test_one_slot_a_day_and_no_repeats(proj, monkeypatch):
     from autopost.drive import clean_name
     assert clean_name("Soft stool that won't pass_ a hidden constipation cause.mp4") == \
         "Soft stool that won't pass: a hidden constipation cause"
-    (proj / "config" / "accounts.yaml").write_text(CONFIG + YT_CFG)
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + YT_CFG + "  only_when_drive_empty: true\n")
     fake_ytdlp(monkeypatch)
     s, st = load_settings(proj), State(proj / "state" / "posted.json")
     q = lambda *a: None
@@ -645,3 +645,28 @@ def test_horizontal_videos_are_never_posted():
     from autopost.drive import DEFAULTS, problem
     v = {"size": str(10 * MB), "videoMediaMetadata": {"width": 1920, "height": 1080, "durationMillis": "30000"}}
     assert problem(v, DEFAULTS) == "horizontal video, not a Short"
+
+
+def test_drive_waits_until_youtube_is_done(proj, monkeypatch):
+    from autopost import drive
+    from autopost import youtube_source as ys
+    (proj / "config" / "accounts.yaml").write_text(
+        CONFIG + YT_CFG + DRIVE_CFG.replace('time: "18:30"', 'time: "18:30"\n  after_youtube: true'))
+    drive_fake(monkeypatch)
+    sec = Secrets({"SECRETS_JSON": SECRETS._env["SECRETS_JSON"], "GOOGLE_API_KEY": "K"})
+    s, st, q = load_settings(proj), State(proj / "state" / "posted.json"), (lambda *a: None)
+    day = lambda d: datetime(2026, 12, d, 3, tzinfo=timezone.utc)
+    # the Drive step on its own does nothing: it runs inside the YouTube step
+    assert drive.sync(s, sec, st, day(18), q) == 0 and not (proj / "state" / "drive.json").exists()
+    # YouTube blocked today: Drive waits rather than taking the slot
+    fake_ytdlp(monkeypatch, fail_list=True)
+    ys.sync(s, sec, st, day(18), q); drive.sync(s, sec, st, day(18), q, called_from_youtube=True)
+    assert not (proj / "posts" / "drive").exists()
+    # YouTube posts its 3 Shorts (one is >140s, still fine) on 3 days; Drive stays quiet
+    fake_ytdlp(monkeypatch)
+    for d in (19, 20, 21):
+        ys.sync(s, sec, st, day(d), q); drive.sync(s, sec, st, day(d), q, called_from_youtube=True)
+    assert not (proj / "posts" / "drive").exists()
+    # day 22: YouTube has nothing left -> Drive gets the slot
+    ys.sync(s, sec, st, day(22), q); drive.sync(s, sec, st, day(22), q, called_from_youtube=True)
+    assert [p.id for p in load_posts(s) if p.id.startswith("drive-")] == ["drive-2026-12-22"]

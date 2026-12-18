@@ -38,7 +38,9 @@ accounts:
 # Daily Shorts from Google Drive: one new Short a day, taken from these sources in order.
 # Needs the GOOGLE_API_KEY secret, and each folder shared as "Anyone with the link".
 drive_daily:
-  enabled: true                       # one post a day: Drive first, YouTube on days Drive has nothing
+  enabled: true
+  after_youtube: true                 # one post a day: YouTube Shorts first; Drive only once the
+                                      # channel has no Shorts left to repost
   time: "20:00"                       # each day, in the timezone above
   accounts: [gutflix-instagram, gutflix-x]   # Reels + X videos for now; add gutflix-youtube for Shorts
   sources:
@@ -91,7 +93,7 @@ youtube_repost:
   time: "20:00"
   accounts: [gutflix-instagram, gutflix-x]
   order: newest_first                 # newest_first | oldest_first
-  only_when_drive_empty: true         # one post a day: skip YouTube on days Drive posts
+  only_when_drive_empty: false        # YouTube goes first (see drive_daily.after_youtube)
   published_after:                    # e.g. 2026-11-01 to never repost older Shorts
   max_seconds: 180
   # {title} {description} {url} {date} are available

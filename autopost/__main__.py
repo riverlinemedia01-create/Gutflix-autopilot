@@ -86,8 +86,12 @@ def main(argv=None) -> int:
 
         if a.cmd == "youtube-sync":
             from .youtube_source import sync as ysync
+            from .drive import sync as dsync
             now = parse_time(a.now, settings.timezone) if a.now else datetime.now(timezone.utc)
-            return ysync(settings, Secrets(), state, now)
+            rc = ysync(settings, Secrets(), state, now)
+            if settings.drive_daily.get("after_youtube"):
+                rc = max(rc, dsync(settings, Secrets(), state, now, called_from_youtube=True))
+            return rc
 
         if a.cmd == "youtube-preview":
             from .youtube_source import preview as ypreview

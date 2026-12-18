@@ -38,7 +38,7 @@ DEFAULTS = {
     "order": "newest_first",      # newest_first | oldest_first
     "published_after": None,      # e.g. 2026-11-01: never repost Shorts published before this
     "max_seconds": 180,
-    "only_when_drive_empty": True,
+    "only_when_drive_empty": False,
     "x_text": "{title}",
     "instagram_caption": "{title}\n\n{description}",
 }
