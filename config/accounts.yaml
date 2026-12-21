@@ -70,7 +70,7 @@ drive_daily:
       folder_id: 1YD82wpKM3kq6dBMNhkpjAA0KnenCIvx0     # "Gut detective"
       scan: subfolders
       subfolder_filter: shorts
-      also_folders: [16TNaxCX8l7YrPSf0jpi6F_tp13Lm4p2c]  # "Ep 3 shorts"
+      also_folders: [16TNaxCX8l7YrPSf0jpi6F_tp13Lm4p2c, 10SpdHNsYh-VP_aoULgnop0Nb3bHpz-aQ]  # "Ep 3 shorts", "Ep 4 shorts"
 
   max_seconds: 180                    # skip anything longer than a Short
   max_size_mb: 200                    # skip anything this big (full episodes)
