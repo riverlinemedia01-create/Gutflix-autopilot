@@ -431,6 +431,19 @@ def _download_due(settings, secrets, state, now, log) -> int:
     return rc
 
 
+def _planned_titles(settings) -> set:
+    out = set()
+    for f in (settings.root / "posts").rglob("*.y*ml"):
+        try:
+            for doc in yaml.safe_load_all(f.read_text(encoding="utf-8")):
+                if isinstance(doc, dict) and doc.get("youtube_title"):
+                    out.add(_norm(str(doc["youtube_title"])))
+        except yaml.YAMLError:
+            continue
+    out.discard("")
+    return out
+
+
 def _sync_new_only(settings, secrets, cfg, ystate, now, log) -> int:
     """Repost each Short that appears on the channel after setup, at the daily time
     (8 PM) on the day it goes up, and never sooner than buffer_minutes after it went up."""
@@ -459,6 +472,13 @@ def _sync_new_only(settings, secrets, cfg, ystate, now, log) -> int:
             "Only Shorts published from now on will be reposted.")
         return 0
     new = [s_ for s_ in shorts if s_["id"] not in seen]
+    # Shorts already scheduled by hand in posts/ (youtube_title: ...) aren't reposted again.
+    planned = _planned_titles(settings)
+    for s_ in [x for x in new if _norm(x["title"]) in planned]:
+        seen[s_["id"]] = {"first_seen": now.isoformat(timespec="minutes"), "title": s_["title"],
+                          "already_scheduled": True}
+        log(f"YouTube: '{s_['title']}' is already scheduled in posts/, not reposting it again")
+    new = [x for x in new if _norm(x["title"]) not in planned]
     if not new:
         log(f"YouTube: no new Shorts ({len(shorts)} on the channel, all seen before).")
         return 0

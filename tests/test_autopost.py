@@ -873,3 +873,29 @@ drive_daily:
 def test_iso_duration():
     from autopost.youtube_source import _iso_seconds
     assert _iso_seconds("PT45S") == 45 and _iso_seconds("PT1M5S") == 65 and _iso_seconds("PT2H") == 7200
+
+
+def test_hand_scheduled_shorts_are_not_reposted_twice(proj, monkeypatch):
+    import sys, types
+    from autopost import youtube_source as ys
+    cfg = YT_CFG.replace("mode: backlog", "mode: new_only").replace('time: "18:30"', 'time: "20:00"')
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + cfg)
+    write_post(proj, "ep4.yaml", 'id: ep4-s1\npublish_at: 2027-01-07 20:00\n'
+               'youtube_title: "Why your gut is called a second brain"\n'
+               'targets: [{account: xa, text: hi, media: [media/clip.mp4]}]\n')
+    channel = [{"id": "old1", "title": "Old"}]
+
+    class YDL:
+        def __init__(self, o): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def extract_info(self, url, download=False):
+            if url.endswith("/shorts"):
+                return {"entries": list(channel)}
+            return {"id": "x", "title": "x", "duration": 30, "availability": "public", "live_status": "not_live"}
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=YDL))
+    s, st, q = load_settings(proj), State(proj / "state" / "posted.json"), (lambda *a: None)
+    ys.sync(s, SECRETS, st, datetime(2027, 1, 7, 14, tzinfo=s.timezone), q)
+    channel.insert(0, {"id": "s1", "title": "Why your gut is called a SECOND BRAIN #shorts"})
+    ys.sync(s, SECRETS, st, datetime(2027, 1, 7, 19, 10, tzinfo=s.timezone), q)
+    assert [p.id for p in load_posts(s)] == ["ep4-s1"]          # no extra yt-s1 repost

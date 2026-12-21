@@ -1,0 +1,35 @@
+# Gut Detective EP 4: teaser + 3 Shorts on X at 8 PM IST, one hour after each goes up on YouTube (7 PM).
+# youtube_title tells the YouTube watcher these Shorts are already scheduled here, so it
+# doesn't repost them to X a second time.
+
+id: ep4-teaser
+publish_at: 2027-01-05 20:00
+youtube_title: "Gut Detective Case 004: The Gut-Brain Mystery | Teaser"
+targets:
+  - account: gutflix-x
+    text: "A presentation in minutes. A knot in the stomach. Why does pressure in the mind show up in the gut? 🕵️ Case 004: The Gut-Brain Mystery #GutDetective #GutHealth"
+    media: [media/ep4/ep4-teaser.mp4]
+---
+id: ep4-short1-second-brain
+publish_at: 2027-01-07 20:00
+youtube_title: "Why your gut is called a second brain"
+targets:
+  - account: gutflix-x
+    text: "Why is your gut called a \"second brain\"? 🧠 It has its own nerve network, but it's a metaphor, not a second thinking mind. #GutDetective #GutHealth #GutBrainAxis"
+    media: [media/ep4/ep4-short1-second-brain.mp4]
+---
+id: ep4-short2-bacteria-mood
+publish_at: 2027-01-08 20:00
+youtube_title: "Can changing your gut bacteria change your mood"
+targets:
+  - account: gutflix-x
+    text: "\"Change your bacteria, change your mood.\" Does the science back it? 🦠 What the evidence really says about the microbiome and probiotics. #GutDetective #Microbiome #GutHealth"
+    media: [media/ep4/ep4-short2-bacteria-mood.mp4]
+---
+id: ep4-short3-warning-signs
+publish_at: 2027-01-09 20:00
+youtube_title: "Gut warning signs you should never blame on stress"
+targets:
+  - account: gutflix-x
+    text: "Stress can affect your gut, but never use it as an excuse to ignore warning signs. ⚠️ Know when to get checked. #GutDetective #GutHealth #Digestion"
+    media: [media/ep4/ep4-short3-warning-signs.mp4]
