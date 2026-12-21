@@ -899,3 +899,38 @@ def test_hand_scheduled_shorts_are_not_reposted_twice(proj, monkeypatch):
     channel.insert(0, {"id": "s1", "title": "Why your gut is called a SECOND BRAIN #shorts"})
     ys.sync(s, SECRETS, st, datetime(2027, 1, 7, 19, 10, tzinfo=s.timezone), q)
     assert [p.id for p in load_posts(s)] == ["ep4-s1"]          # no extra yt-s1 repost
+
+
+def test_youtube_scheduled_go_live(proj, monkeypatch):
+    s, t = target(proj, """
+id: p
+publish_at: 2027-01-04 14:00
+targets: [{account: yt, video: media/clip.mp4, title: "Why your gut is called a second brain",
+           go_live_at: "2027-01-07 19:00"}]
+""")
+    assert validate_all(s)[0] == []
+    sent = {}
+
+    def h(m, u, kw):
+        if "oauth2" in u:
+            return Resp(200, {"access_token": "AT"})
+        if m == "POST" and "uploadType=resumable" in u:
+            sent.update(json.loads(kw["data"]))
+            return Resp(200, {}, {"Location": "https://upload.session/1"})
+        if m == "PUT":
+            return Resp(200, {"id": "VID", "status": {"privacyStatus": "private",
+                                                      "publishAt": sent["status"]["publishAt"]}})
+        raise AssertionError(u)
+    fake_http(monkeypatch, h)
+    res = PUBLISHERS["youtube"].publish(t, Context(s, SECRETS, s.accounts["yt"], lambda *a: None))
+    assert sent["status"]["privacyStatus"] == "private"
+    assert sent["status"]["publishAt"] == "2027-01-07T13:30:00.000Z"      # 7 PM IST
+    assert "scheduled on YouTube" in res.note
+
+    # a go-live time before the upload is refused
+    s2, t2 = target(proj, """
+id: p
+publish_at: 2027-01-08 14:00
+targets: [{account: yt, video: media/clip.mp4, title: T, go_live_at: "2027-01-07 19:00"}]
+""")
+    assert any("go_live_at must be after" in e for e in validate_all(s2)[0])

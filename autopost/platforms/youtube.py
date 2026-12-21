@@ -49,6 +49,14 @@ class YouTube(Publisher):
         privacy = f.get("privacy", "public")
         if privacy not in ("public", "unlisted", "private"):
             errs.append("privacy must be public, unlisted or private")
+        if f.get("go_live_at"):
+            from ..posts import parse_time
+            try:
+                live = parse_time(f["go_live_at"], settings.timezone)
+                if live <= t.publish_at:
+                    errs.append("go_live_at must be after the upload time (publish_at)")
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"go_live_at: {e}")
         thumb = f.get("thumbnail")
         if thumb and not local_path(settings, str(thumb)).exists():
             errs.append(f"thumbnail not found: {thumb}")
@@ -77,6 +85,14 @@ class YouTube(Publisher):
             "privacyStatus": f.get("privacy", "public"),
             "selfDeclaredMadeForKids": bool(f.get("made_for_kids", False)),
         }
+        live_at = None
+        if f.get("go_live_at"):
+            # YouTube's own scheduling: uploaded as private, YouTube makes it public at that minute.
+            from datetime import timezone as _tz
+            from ..posts import parse_time
+            live_at = parse_time(f["go_live_at"], ctx.settings.timezone).astimezone(_tz.utc)
+            status["privacyStatus"] = "private"
+            status["publishAt"] = live_at.strftime("%Y-%m-%dT%H:%M:%S.000Z")
         if f.get("contains_synthetic_media") is not None:
             status["containsSyntheticMedia"] = bool(f["contains_synthetic_media"])
         body = {
@@ -116,8 +132,14 @@ class YouTube(Publisher):
 
         vid = video["id"]
         note = ""
-        got = video.get("status", {}).get("privacyStatus")
-        if got == "private" and status["privacyStatus"] != "private":
+        got = video.get("status", {})
+        if live_at and not got.get("publishAt"):
+            note = ("YouTube dropped the scheduled go-live time and kept this video private: "
+                    "the Google Cloud project hasn't passed YouTube's API audit yet. Make it public "
+                    "in YouTube Studio, or wait for the audit.")
+        elif live_at:
+            note = f"scheduled on YouTube to go live at {f['go_live_at']}"
+        elif got.get("privacyStatus") == "private" and status["privacyStatus"] != "private":
             note = ("YouTube kept this video private. Your Google Cloud project hasn't passed "
                     "YouTube's API audit yet; see README, 'YouTube: public uploads'.")
 

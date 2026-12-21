@@ -1,4 +1,4 @@
-# Gut Detective EP 4: teaser + 3 Shorts on X at 8 PM IST, one hour after each goes up on YouTube (7 PM).
+# Gut Detective EP 4: teaser + 3 Shorts. YouTube goes live at 7 PM IST, X posts at 8 PM.
 # youtube_title tells the YouTube watcher these Shorts are already scheduled here, so it
 # doesn't repost them to X a second time.
 
@@ -9,6 +9,13 @@ targets:
   - account: gutflix-x
     text: "A presentation in minutes. A knot in the stomach. Why does pressure in the mind show up in the gut? 🕵️ Case 004: The Gut-Brain Mystery #GutDetective #GutHealth"
     media: [media/ep4/ep4-teaser.mp4]
+  - account: gutflix-youtube          # uploaded the day before, goes live at 7 PM exactly
+    publish_at: 2027-01-04 14:00
+    go_live_at: "2027-01-05 19:00"
+    video: media/ep4/ep4-teaser.mp4
+    title: "Gut Detective Case 004: The Gut-Brain Mystery | Teaser"
+    description: "The presentation is minutes away. Sachin knows the material, but his stomach has other plans.\nWhy does pressure in the mind show up in the gut?\n\nGut Detective, Case 004: The Gut-Brain Mystery.\n\n#GutDetective #GutHealth #GutBrainAxis #Shorts"
+    tags: [gut detective, gut health, gut brain axis, shorts]
 ---
 id: ep4-short1-second-brain
 publish_at: 2027-01-07 20:00
@@ -17,6 +24,13 @@ targets:
   - account: gutflix-x
     text: "Why is your gut called a \"second brain\"? 🧠 It has its own nerve network, but it's a metaphor, not a second thinking mind. #GutDetective #GutHealth #GutBrainAxis"
     media: [media/ep4/ep4-short1-second-brain.mp4]
+  - account: gutflix-youtube          # uploaded the day before, goes live at 7 PM exactly
+    publish_at: 2027-01-06 14:00
+    go_live_at: "2027-01-07 19:00"
+    video: media/ep4/ep4-short1-second-brain.mp4
+    title: "Why your gut is called a second brain"
+    description: "Your gut has its own extensive nerve network, the enteric nervous system. That's why it's called a 'second brain', but it's a metaphor, not a second thinking mind.\n\nFrom Gut Detective, Case 004: The Gut-Brain Mystery.\n\n#GutDetective #GutHealth #GutBrainAxis #Shorts"
+    tags: [gut detective, gut health, gut brain axis, shorts]
 ---
 id: ep4-short2-bacteria-mood
 publish_at: 2027-01-08 20:00
@@ -25,6 +39,13 @@ targets:
   - account: gutflix-x
     text: "\"Change your bacteria, change your mood.\" Does the science back it? 🦠 What the evidence really says about the microbiome and probiotics. #GutDetective #Microbiome #GutHealth"
     media: [media/ep4/ep4-short2-bacteria-mood.mp4]
+  - account: gutflix-youtube          # uploaded the day before, goes live at 7 PM exactly
+    publish_at: 2027-01-07 14:00
+    go_live_at: "2027-01-08 19:00"
+    video: media/ep4/ep4-short2-bacteria-mood.mp4
+    title: "Can changing your gut bacteria change your mood"
+    description: "'Change your bacteria and change your mood.' Online claims turn complex microbiome science into a simple promise. Here's what the evidence can and can't support.\n\nFrom Gut Detective, Case 004: The Gut-Brain Mystery.\n\n#GutDetective #Microbiome #GutHealth #Shorts"
+    tags: [gut detective, gut health, gut brain axis, shorts]
 ---
 id: ep4-short3-warning-signs
 publish_at: 2027-01-09 20:00
@@ -33,3 +54,10 @@ targets:
   - account: gutflix-x
     text: "Stress can affect your gut, but never use it as an excuse to ignore warning signs. ⚠️ Know when to get checked. #GutDetective #GutHealth #Digestion"
     media: [media/ep4/ep4-short3-warning-signs.mp4]
+  - account: gutflix-youtube          # uploaded the day before, goes live at 7 PM exactly
+    publish_at: 2027-01-08 14:00
+    go_live_at: "2027-01-09 19:00"
+    video: media/ep4/ep4-short3-warning-signs.mp4
+    title: "Gut warning signs you should never blame on stress"
+    description: "Stress can affect digestion, but it must never become an excuse to ignore warning signs. Blood in the stool, unexplained weight loss, severe or worsening pain: get checked.\n\nThis is education, not medical advice. Speak with a qualified clinician about persistent symptoms.\n\n#GutDetective #GutHealth #Digestion #Shorts"
+    tags: [gut detective, gut health, gut brain axis, shorts]
