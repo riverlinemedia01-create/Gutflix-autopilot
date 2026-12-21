@@ -75,10 +75,15 @@ def transcribe(settings: Settings, secrets: Secrets, name: str, ref: str, model:
     log(f"{name}: {info['width']}x{info['height']}, {info['duration'] / 60:.1f} min")
     audio = work / f"{name}.wav"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000",
-                    str(audio)], check=True)
+                    "-c:a", "pcm_s16le", str(audio)], check=True)
     from faster_whisper import WhisperModel
     m = WhisperModel(model, device="cpu", compute_type="int8")
-    segments, meta = m.transcribe(str(audio), language=language, vad_filter=True, beam_size=1)
+    # Hand Whisper the samples directly (avoids a PyAV version clash in its file reader).
+    import wave
+    import numpy as np
+    with wave.open(str(audio), "rb") as w:
+        samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    segments, meta = m.transcribe(samples, language=language, vad_filter=True, beam_size=1)
     lines = [f"# {name} transcript ({meta.language}, Whisper '{model}'), {info['duration'] / 60:.1f} min, "
              f"{info['width']}x{info['height']}", "# [start - end] text", ""]
     for s in segments:
