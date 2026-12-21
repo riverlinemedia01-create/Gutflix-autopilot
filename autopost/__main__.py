@@ -33,6 +33,13 @@ def main(argv=None) -> int:
     ys.add_argument("--now", help="pretend it is this time (for testing)")
     yp = sub.add_parser("youtube-preview", help="list the channel's Shorts not reposted yet")
     yp.add_argument("--count", type=int, default=15)
+    ct = sub.add_parser("clips-transcribe", help="download an episode from Drive and transcribe it")
+    ct.add_argument("--name", required=True)
+    ct.add_argument("--drive", required=True, help="Drive file link or id")
+    ct.add_argument("--model", default="small")
+    ct.add_argument("--language", default=None)
+    cc = sub.add_parser("clips-cut", help="cut the clips listed in clips/NAME/cuts.yaml")
+    cc.add_argument("--name", required=True)
     rt = sub.add_parser("retry", help="let a failed or missed post try again")
     rt.add_argument("key", help="POST_ID to retry all its targets, or POST_ID::ACCOUNT")
 
@@ -96,6 +103,16 @@ def main(argv=None) -> int:
         if a.cmd == "youtube-preview":
             from .youtube_source import preview as ypreview
             ypreview(settings, Secrets(), a.count)
+            return 0
+
+        if a.cmd == "clips-transcribe":
+            from .clips import transcribe
+            transcribe(settings, Secrets(), a.name, a.drive, a.model, a.language)
+            return 0
+
+        if a.cmd == "clips-cut":
+            from .clips import cut
+            cut(settings, Secrets(), a.name)
             return 0
 
         if a.cmd == "retry":
