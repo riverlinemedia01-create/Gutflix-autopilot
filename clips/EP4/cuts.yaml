@@ -1,0 +1,21 @@
+# EP 4 - Gut Detective, Case 004: The Gut-Brain Mystery (30 min, 1080x1920)
+# Times are from clips/EP4/transcript.txt. Change a time or a name, then run the "cut" step again.
+drive_file: 1OYHNmqOZ03dfykT_XZgMwCDVJ_EYdiWp
+clips:
+  # ~27s: the cold open + the case title
+  - name: "Gut Detective Case 004 The Gut-Brain Mystery Teaser"
+    parts: [["00:05.0", "00:22.8"], ["00:34.45", "00:43.8"]]
+
+  # ~48s: vagus nerve, the gut's own nerve network, "a second brain" (a metaphor)
+  - name: "Why your gut is called a second brain"
+    start: "03:15.7"
+    end: "04:03.9"
+
+  # ~50s: "Change your bacteria and change your mood" vs the evidence; no universal probiotic
+  - name: "Can changing your gut bacteria change your mood"
+    start: "13:47.8"
+    end: "14:37.9"
+
+  # ~49s: warning signs never to blame on stress
+  - name: "Gut warning signs you should never blame on stress"
+    parts: [["18:06.25", "18:46.3"], ["19:05.3", "19:14.3"]]

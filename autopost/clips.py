@@ -106,33 +106,45 @@ def cut(settings: Settings, secrets: Secrets, name: str, log=print, src: Path | 
     if src is None:
         src = fetch(settings, secrets, spec.get("drive_file") or source["drive_file"], work / f"{name}.mp4", log)
     info = probe(src)
-    max_h = int(spec.get("max_height", 1080))   # X takes at most 1920x1200; 1080p plays everywhere
+    long_side = int(spec.get("max_long_side", 1920))   # 1080p (1920x1080 or 1080x1920) plays everywhere
     out_dir = settings.root / "out" / name
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
     made = []
     for i, c in enumerate(spec["clips"], 1):
-        start, end = parse_ts(c["start"]), parse_ts(c["end"])
-        if not 0 <= start < end <= info["duration"] + 0.5:
-            raise PublishError(f"clip {i} ({c.get('name')}): {c['start']}-{c['end']} is outside the video")
+        # A clip is one range (start/end) or several joined (parts: [[start, end], ...]).
+        ranges = [(parse_ts(a), parse_ts(b)) for a, b in (c.get("parts") or [[c["start"], c["end"]]])]
+        for a, b in ranges:
+            if not 0 <= a < b <= info["duration"] + 0.5:
+                raise PublishError(f"clip {i} ({c.get('name')}): {ts(a)}-{ts(b)} is outside the video")
         fname = re.sub(r"[^\w\- ]+", "", str(c.get("name") or f"clip {i}")).strip().replace(" ", "_") + ".mp4"
         dest = out_dir / fname
         fade = float(c.get("fade", 0.3))
-        dur = end - start
-        vf = [f"scale=-2:'min({max_h},ih)'"]
-        af = []
+        total = sum(b - a for a, b in ranges)
+        cmd = ["ffmpeg", "-y", "-v", "error"]
+        for a, b in ranges:
+            cmd += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(src)]
+        fc = []
+        for k in range(len(ranges)):
+            fc.append(f"[{k}:v]scale='if(gt(iw,ih),min({long_side},iw),-2)':'if(gt(iw,ih),-2,min({long_side},ih))',"
+                      f"setsar=1,setpts=PTS-STARTPTS[v{k}]")
+            fc.append(f"[{k}:a]aresample=48000,asetpts=PTS-STARTPTS[a{k}]")
+        joined = "".join(f"[v{k}][a{k}]" for k in range(len(ranges)))
+        fc.append(f"{joined}concat=n={len(ranges)}:v=1:a=1[vc][ac]")
         if fade:
-            vf += [f"fade=t=in:st=0:d={fade}", f"fade=t=out:st={max(0, dur - fade):.3f}:d={fade}"]
-            af += [f"afade=t=in:st=0:d={fade}", f"afade=t=out:st={max(0, dur - fade):.3f}:d={fade}"]
-        cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{dur:.3f}",
-               "-vf", ",".join(vf), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-               "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]
-        if af:
-            cmd += ["-af", ",".join(af)]
-        subprocess.run(cmd + [str(dest)], check=True)
+            st_out = max(0.0, total - fade)
+            fc.append(f"[vc]fade=t=in:st=0:d={fade},fade=t=out:st={st_out:.3f}:d={fade}[v]")
+            fc.append(f"[ac]afade=t=in:st=0:d={fade},afade=t=out:st={st_out:.3f}:d={fade}[a]")
+        else:
+            fc += ["[vc]null[v]", "[ac]anull[a]"]
+        cmd += ["-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(dest)]
+        subprocess.run(cmd, check=True)
         p = probe(dest)
-        log(f"  {fname}: {ts(start)} - {ts(end)} ({p['duration']:.1f}s, {p['width']}x{p['height']}, "
+        where = " + ".join(f"{ts(a)}-{ts(b)}" for a, b in ranges)
+        log(f"  {fname}: {where} ({p['duration']:.1f}s, {p['width']}x{p['height']}, "
             f"{dest.stat().st_size / 1e6:.1f} MB)")
         made.append(dest)
     return made
