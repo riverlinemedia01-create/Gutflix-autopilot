@@ -1,0 +1,17 @@
+# Made automatically when this Short appeared on YouTube. Edit it before 2026-12-22 20:25 to change the wording, or set enabled: false to skip.
+id: yt-Yh__Q73yPc4
+publish_at: 2026-12-22 20:25
+youtube:
+  id: Yh__Q73yPc4
+  title: 'Soft stool can still lead to constipation if muscle coordination is off. Let''s dive deeper! #Consti'
+  uploaded: null
+targets:
+- account: gutflix-instagram
+  type: reel
+  media:
+  - yt:Yh__Q73yPc4.mp4
+  caption: 'Soft stool can still lead to constipation if muscle coordination is off. Let''s dive deeper! #Consti'
+- account: gutflix-x
+  media:
+  - yt:Yh__Q73yPc4.mp4
+  text: 'Soft stool can still lead to constipation if muscle coordination is off. Let''s dive deeper! #Consti'
