@@ -1,17 +1,16 @@
-# Made automatically when this Short appeared on YouTube. Edit it before 2026-12-22 20:25 to change the wording, or set enabled: false to skip.
+# Today's Gut Detective Ep 3 Short. Video taken from Drive ("Ep 3 shorts"), matched by hand:
+# the YouTube title differs from the Drive file name.
 id: yt-Yh__Q73yPc4
 publish_at: 2026-12-22 20:25
 youtube:
   id: Yh__Q73yPc4
-  title: 'Soft stool can still lead to constipation if muscle coordination is off. Let''s dive deeper! #Consti'
-  uploaded: null
+  title: "Soft stool can still lead to constipation if muscle coordination is off. Let's dive deeper!"
+  video_from_drive: "Soft stool that won't pass_ a hidden constipation cause.mp4"
 targets:
 - account: gutflix-instagram
   type: reel
-  media:
-  - yt:Yh__Q73yPc4.mp4
-  caption: 'Soft stool can still lead to constipation if muscle coordination is off. Let''s dive deeper! #Consti'
+  media: ["drive:1BNbHAf7nbbBrxkvwPrnoZ6dw7NfdZKH9.mp4"]
+  caption: "Soft stool can still lead to constipation if muscle coordination is off. Let's dive deeper! 🕵️\n\n#GutDetective #GutHealth #Constipation #reels"
 - account: gutflix-x
-  media:
-  - yt:Yh__Q73yPc4.mp4
-  text: 'Soft stool can still lead to constipation if muscle coordination is off. Let''s dive deeper! #Consti'
+  media: ["drive:1BNbHAf7nbbBrxkvwPrnoZ6dw7NfdZKH9.mp4"]
+  text: "Soft stool can still lead to constipation if muscle coordination is off. Let's dive deeper! 🕵️ #GutDetective #GutHealth #Constipation"
