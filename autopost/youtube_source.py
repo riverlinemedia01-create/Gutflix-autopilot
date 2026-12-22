@@ -220,23 +220,67 @@ def api_list_shorts(channel: str, key: str) -> list[dict]:
     return out
 
 
-def drive_match(settings: Settings, secrets: Secrets, title: str, log=print):
-    """The Drive video whose file name matches a YouTube title, as a drive: ref, or None."""
+_STOP = set("""a an the and or but if is are was were be been to of in on for with at by from as it its this that
+these those your you our we can can't cannot not no do does did why what how when who which will would should could
+still just more most very really lets let's dive deeper may might than then so too also into about over under
+hai hain kya nahi aur ka ki ke se mein ko""".split())
+
+
+def _words(t: str) -> set:
+    t = re.sub(r"#\w+", " ", (t or "").lower()).replace("_", " ")
+    return {w for w in re.findall(r"[^\W\d_][\w'-]*", t) if len(w) >= 3 and w not in _STOP}
+
+
+def _used_drive_files(root: Path) -> set:
+    used = set()
+    for name in ("youtube.json", "drive.json"):
+        p = root / "state" / name
+        if p.exists():
+            d = json.loads(p.read_text())
+            if name == "drive.json":
+                used |= set(d.get("used", {}))
+            else:
+                used |= {u.get("drive_file") for u in d.get("used", {}).values() if u.get("drive_file")}
+    return used
+
+
+def drive_match(settings: Settings, secrets: Secrets, title: str, log=print, duration=None):
+    """The Drive video for a YouTube Short: (drive: ref, file name, file id), or None.
+
+    Exact title match first; otherwise the unused Drive file sharing the most key words with
+    the YouTube title (at least 2, and clearly ahead of the runner-up). Duration breaks ties."""
     from .drive import DEFAULTS as DD, clean_name, collect, _ext
     srcs = (settings.drive_daily or {}).get("sources")
     key = secrets.get("GOOGLE_API_KEY", required=False)
-    want = _norm(title)
-    if not (srcs and key and len(want) >= 8):
+    if not (srcs and key and title):
         return None
     try:
         vids = collect({**DD, **settings.drive_daily}, key, lambda *a: None)
     except PublishError as e:
         log(f"  couldn't read Drive to find the video: {e}")
         return None
+    used = _used_drive_files(settings.root)
+    vids = [v for v in vids if v["id"] not in used]
+    pick = lambda v: (f"drive:{v['id']}{_ext(v['name'], v.get('mimeType', ''))}", v["name"].strip(), v["id"])
+    want = _norm(title)
     for v in vids:
         have = _norm(clean_name(v["name"]))
         if len(have) >= 8 and (have == want or have.startswith(want) or want.startswith(have)):
-            return f"drive:{v['id']}{_ext(v['name'], v.get('mimeType', ''))}", v["name"].strip()
+            return pick(v)
+    tw = _words(title)
+    scored = []
+    for v in vids:
+        shared = len(tw & _words(clean_name(v["name"])))
+        dur = ((v.get("videoMediaMetadata") or {}).get("durationMillis"))
+        close = bool(duration and dur and abs(int(dur) / 1000 - duration) <= 1.5)
+        scored.append((shared + (2 if close else 0), shared, v))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    if scored and scored[0][1] >= 2 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        v = scored[0][2]
+        log(f"  matched by key words: '{v['name'].strip()}'")
+        return pick(v)
+    if scored and scored[0][0] >= 2:
+        log("  several Drive files look alike; not guessing")
     return None
 
 
@@ -506,15 +550,19 @@ def _sync_new_only(settings, secrets, cfg, ystate, now, log) -> int:
         ts = d.get("timestamp") or d.get("release_timestamp")
         if ts:
             went_up = datetime.fromtimestamp(int(ts), tz=settings.timezone)
-        earliest = (went_up or local) + buffer   # first seen is always after it went up
         slot = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if went_up is None and slot - buffer <= local <= slot:
+            went_up = slot - buffer   # noticed between 7 and 8 PM: it went up at the usual 7 PM
+        earliest = (went_up or local) + buffer   # first seen is always after it went up
         when = max(slot, earliest)
         day = when.date().isoformat()
         post = build_post(settings, cfg, d, day)
         post["id"] = f"yt-{s_['id']}"
-        match = drive_match(settings, secrets, d.get("title") or "", log) if cfg.get("video_from_drive", True) else None
+        match = drive_match(settings, secrets, d.get("title") or "", log, d.get("duration")) \
+            if cfg.get("video_from_drive", True) else None
         if match:
-            ref, fname = match
+            ref, fname, fid = match
+            used[s_["id"]] = {"post": f"yt-{s_['id']}", "title": d.get("title"), "day": day, "drive_file": fid}
             for t in post["targets"]:
                 t["media"] = [ref]
             post["youtube"]["video_from_drive"] = fname
@@ -528,7 +576,7 @@ def _sync_new_only(settings, secrets, cfg, ystate, now, log) -> int:
                        f"{post['publish_at']} to change the wording, or set enabled: false to skip.\n"
                        + yaml.safe_dump(post, sort_keys=False, allow_unicode=True, width=1000),
                        encoding="utf-8")
-        used[s_["id"]] = {"post": post["id"], "title": d.get("title"), "day": day}
+        used[s_["id"]] = {**used.get(s_["id"], {}), "post": post["id"], "title": d.get("title"), "day": day}
         log(f"YouTube: new Short '{d.get('title')}' -> reposting at {post['publish_at']}")
     return rc
 

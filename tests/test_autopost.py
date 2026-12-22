@@ -934,3 +934,60 @@ publish_at: 2027-01-08 14:00
 targets: [{account: yt, video: media/clip.mp4, title: T, go_live_at: "2027-01-07 19:00"}]
 """)
     assert any("go_live_at must be after" in e for e in validate_all(s2)[0])
+
+
+def test_drive_match_by_key_words_real_ep3(proj, monkeypatch):
+    from autopost import youtube_source as ys, drive
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + """
+drive_daily:
+  enabled: false
+  sources:
+    - {series: Gut Detective, folder_id: EP3, scan: files}
+""")
+    files = [{"id": i, "name": n, "mimeType": "video/mp4"} for i, n in [
+        ("f1", "Why daily bowel movements can still be constipation.mp4"),
+        ("f2", "Why fiber and water can fail to relieve constipation.mp4"),
+        ("f3", "Soft stool that won't pass_ a hidden constipation cause.mp4"),
+        ("f4", "The truth about drinking more water for constipation.mp4")]]
+
+    def h(m, u, kw):
+        if u == drive.API:
+            return Resp(200, {"files": files})
+        return Resp(200, {"name": "Ep 3 shorts"})
+    fake_http(monkeypatch, h)
+    s, sec, q = load_settings(proj), Secrets({"GOOGLE_API_KEY": "K"}), (lambda *a: None)
+    m = ys.drive_match(s, sec, "Soft stool can still lead to constipation if muscle coordination is off. "
+                                "Let's dive deeper! #Consti", q)
+    assert m[2] == "f3"
+    assert ys.drive_match(s, sec, "Does fiber and water always relieve constipation? #shorts", q)[2] == "f2"
+    assert ys.drive_match(s, sec, "Drinking more water for constipation: the truth", q)[2] == "f4"
+    assert ys.drive_match(s, sec, "Completely different topic about sleep", q) is None
+    # a file already posted is never picked again
+    (proj / "state").mkdir(exist_ok=True)
+    (proj / "state" / "youtube.json").write_text(json.dumps({"used": {"x": {"drive_file": "f3"}}}))
+    assert ys.drive_match(s, sec, "Soft stool can still lead to constipation", q) is None
+
+
+def test_noticed_between_7_and_8_posts_at_8(proj, monkeypatch):
+    import sys, types
+    from autopost import youtube_source as ys
+    cfg = YT_CFG.replace("mode: backlog", "mode: new_only").replace('time: "18:30"', 'time: "20:00"')
+    (proj / "config" / "accounts.yaml").write_text(CONFIG + cfg)
+    channel = [{"id": "old", "title": "Old"}]
+
+    class YDL:
+        def __init__(self, o): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def extract_info(self, url, download=False):
+            if url.endswith("/shorts"):
+                return {"entries": list(channel)}
+            raise RuntimeError("Sign in to confirm you're not a bot")   # no details, no timestamp
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=YDL))
+    s, st, q = load_settings(proj), State(proj / "state" / "posted.json"), (lambda *a: None)
+    at = lambda h, m=0: datetime(2026, 12, 23, h, m, tzinfo=s.timezone)
+    ys.sync(s, SECRETS, st, at(14), q)
+    channel.insert(0, {"id": "n1", "title": "New one"})
+    ys.sync(s, SECRETS, st, at(19, 25), q)
+    (p1,) = load_posts(s)
+    assert p1.publish_at == at(20)
