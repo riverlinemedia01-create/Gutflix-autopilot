@@ -273,10 +273,10 @@
     "url": "https://x.com/i/status/2133198016920125630"
   },
   "yt-DY69-oTTwhM::gutflix-x": {
-    "attempts": 1,
+    "attempts": 2,
     "last_error": "the video wasn't downloaded this run (see the 'Schedule today's' step log)",
     "status": "retrying",
-    "updated_at": "2026-12-26T19:20:00+00:00"
+    "updated_at": "2026-12-26T22:57:36+00:00"
   },
   "yt-H7vDrHbQrjE::gutflix-instagram": {
     "status": "missed",
